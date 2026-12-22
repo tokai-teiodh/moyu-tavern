@@ -1,0 +1,28 @@
+{
+  "id": "stat-radar",
+  "name": "角色数值 · 六维雷达",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "用六维雷达图展示当前角色实例的数值（爱如往昔等角色卡）。雷达图由插件提供，可在「设置 → 插件」里开关；关闭后不显示图表，也不向提示词注入任何内容。",
+  "category": "ui",
+  "defaultEnabled": true,
+  "hook": "stat-radar",
+  "cardIds": [
+    "card_airu"
+  ],
+  "placement": "before",
+  "order": 40,
+  "source": "墨语内置",
+  "tags": [
+    "雷达图",
+    "六维图",
+    "数值可视化",
+    "UI",
+    "角色数值"
+  ],
+  "promptFile": "",
+  "config": {
+    "component": "StatsRadar",
+    "size": 280
+  }
+}

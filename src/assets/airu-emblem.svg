@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="爱如往昔徽记">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3a1b23"/>
+      <stop offset="0.55" stop-color="#662431"/>
+      <stop offset="1" stop-color="#7c2c36"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.28" cy="0.2" r="0.85">
+      <stop offset="0" stop-color="#f2b3a8" stop-opacity="0.34"/>
+      <stop offset="0.55" stop-color="#c95f6a" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#1a0c12" stop-opacity="0.2"/>
+    </radialGradient>
+    <linearGradient id="veil" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffaf3" stop-opacity="0.96"/>
+      <stop offset="1" stop-color="#f3dfd6" stop-opacity="0.62"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="214" fill="none" stroke="#fff1e8" stroke-opacity="0.5" stroke-width="2.5"/>
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#f0c8b9" stroke-opacity="0.26" stroke-width="1.5" stroke-dasharray="3 9"/>
+  <!-- 耳饰与头纱 -->
+  <path d="M154 198 C137 166 120 118 118 76 C154 92 186 116 204 148 Z" fill="#fff7ef" fill-opacity="0.94"/>
+  <path d="M358 198 C375 166 392 118 394 76 C358 92 326 116 308 148 Z" fill="#fff7ef" fill-opacity="0.94"/>
+  <path d="M156 172 C145 148 134 118 131 98 C150 111 169 131 181 154 Z" fill="#e7a9a0" fill-opacity="0.68"/>
+  <path d="M356 172 C367 148 378 118 381 98 C362 111 343 131 331 154 Z" fill="#e7a9a0" fill-opacity="0.68"/>
+  <path d="M164 176 C148 224 148 300 170 380 C178 300 176 232 196 168 Z" fill="url(#veil)" opacity="0.56"/>
+  <path d="M348 176 C364 224 364 300 342 380 C334 300 336 232 316 168 Z" fill="url(#veil)" opacity="0.56"/>
+  <path d="M196 154 C232 132 280 132 316 154 L322 182 C282 164 230 164 190 182 Z" fill="#fffaf3" fill-opacity="0.74"/>
+  <!-- 红色蝴蝶结与飘带 -->
+  <path d="M210 128 C186 98 160 92 150 108 C138 128 164 154 200 154 Z" fill="#cf4c5c"/>
+  <path d="M302 128 C326 98 352 92 362 108 C374 128 348 154 312 154 Z" fill="#cf4c5c"/>
+  <path d="M252 132 C244 94 232 78 214 66 C236 62 252 82 256 110 C262 82 278 62 300 66 C282 80 268 96 260 132 Z" fill="#e46876"/>
+  <path d="M244 146 L228 206 L250 192 L262 152 Z" fill="#b73d4c"/>
+  <path d="M268 146 L286 206 L264 192 L250 152 Z" fill="#b73d4c"/>
+  <circle cx="256" cy="140" r="10" fill="#f0c1b4"/>
+  <!-- 三星发饰 -->
+  <g fill="#f3cfb8">
+    <path d="M122 252 l7 15 16 2 -12 11 3 16 -14 -8 -14 8 3 -16 -12 -11 16 -2z"/>
+    <path d="M392 286 l5 11 12 1 -9 8 2 12 -10 -6 -10 6 2 -12 -9 -8 12 -1z" opacity="0.9"/>
+    <circle cx="128" cy="314" r="4" opacity="0.8"/>
+  </g>
+  <circle cx="256" cy="266" r="118" fill="#2a121a" fill-opacity="0.26" filter="url(#soft)"/>
+  <text x="256" y="322" text-anchor="middle" font-family="STKaiti, KaiTi, STSong, SimSun, serif" font-size="166" font-weight="700" fill="#fff6ee" letter-spacing="0">往</text>
+  <path d="M168 416 Q256 444 344 416" fill="none" stroke="#f3cfb8" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="256" cy="432" r="4" fill="#f3cfb8" fill-opacity="0.85"/>
+</svg>

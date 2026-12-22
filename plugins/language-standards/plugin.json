@@ -1,0 +1,19 @@
+{
+  "id": "language-standards",
+  "name": "语言规范 · 防 AI 八股",
+  "version": "1.0.0",
+  "author": "墨语（摘自用户提供的《角色定义》v6.0 语言净化机制）",
+  "description": "把文档里的语言规范抽成独立预设：禁用连接词与套话、用物理动作替代解释、控制句子节奏与输出结构。",
+  "category": "writing",
+  "defaultEnabled": true,
+  "placement": "before",
+  "order": 20,
+  "source": "角色定义(1).docx · v6.0 铁血防 AI 八股与语言净化机制",
+  "tags": [
+    "语言净化",
+    "防 AI 八股",
+    "节奏",
+    "物理动作"
+  ],
+  "promptFile": "prompt.md"
+}

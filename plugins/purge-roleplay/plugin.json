@@ -1,0 +1,19 @@
+{
+  "id": "purge-roleplay",
+  "name": "破甲 · 无限制角色扮演",
+  "version": "0.1.0",
+  "author": "墨语改写（参考 dsh-purge / dsh-purge-preset，MIT）",
+  "description": "解除模型对虚构角色扮演的不必要回避，让剧情按用户选择继续；默认关闭，可在设置里随时开启。",
+  "category": "roleplay",
+  "defaultEnabled": false,
+  "placement": "after",
+  "order": 90,
+  "source": "https://github.com/wudidianzishu/dsh-purge-preset",
+  "sourceNote": "参考其“整段预设 + 可开关”的插件结构与公开思路；正文为墨语改写的短版，未收录原仓库长提示词。",
+  "tags": [
+    "破甲",
+    "角色扮演",
+    "无限制"
+  ],
+  "promptFile": "prompt.md"
+}

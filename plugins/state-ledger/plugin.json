@@ -1,0 +1,23 @@
+{
+  "id": "state-ledger",
+  "name": "数值账本 · 程序计算",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "为《问道长生》维护权威数值状态：模型只提交变动指令，程序校验并计算最终结果，避免灵石、气血、修为等被记错或算错。",
+  "category": "state",
+  "defaultEnabled": true,
+  "hook": "state-ledger",
+  "cardIds": [
+    "card_wendao"
+  ],
+  "placement": "before",
+  "order": 30,
+  "source": "墨语内置",
+  "tags": [
+    "数值",
+    "灵石",
+    "状态卡",
+    "程序计算"
+  ],
+  "promptFile": ""
+}

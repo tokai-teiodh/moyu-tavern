@@ -1,0 +1,21 @@
+{
+  "id": "group-director",
+  "name": "群聊调度 · 管群聊的 Agent",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "群聊时由独立的调度 Agent 阅读成员名单与最近对话，判断用户这条消息应该发给哪些成员、唤醒哪些角色回复；没有被点到的角色保持沉默。关闭后恢复所有成员一起回复。",
+  "category": "roleplay",
+  "defaultEnabled": true,
+  "hook": "group-director",
+  "placement": "director",
+  "order": 15,
+  "source": "墨语内置",
+  "tags": [
+    "群聊",
+    "调度",
+    "Agent",
+    "唤醒",
+    "路由"
+  ],
+  "promptFile": "prompt.md"
+}

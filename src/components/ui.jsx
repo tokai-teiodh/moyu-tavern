@@ -1,18 +1,17 @@
 import { useEffect } from 'react';
 import { X, CheckCircle2, AlertCircle, Info } from 'lucide-react';
-import airuEmblem from '../assets/airu-emblem.svg';
 
-export function Modal({ children, onClose, size = '', className = '' }) {
+export function Modal({ children, onClose, size = '', className = '', dismissible = true }) {
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape' && onClose) onClose();
+      if (e.key === 'Escape' && onClose && dismissible) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && onClose) onClose(); }}>
+    <div className="modal-overlay" onMouseDown={(e) => { if (dismissible && e.target === e.currentTarget && onClose) onClose(); }}>
       <div className={'modal-panel ' + size + ' ' + className} role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
         {children}
       </div>
@@ -23,8 +22,7 @@ export function Modal({ children, onClose, size = '', className = '' }) {
 export function Avatar({ card, size = 40, className = '', circle = false }) {
   const theme = card?.theme || { from: '#3a1b23', to: '#7c2c36', ink: '#fff6ee' };
   const glyph = card?.glyph || (card?.name ? card.name.slice(0, 1) : '墨');
-  const isAiru = Boolean(card && (card.id === 'card_airu' || String(card.name || '').includes('爱如往昔')));
-  const src = card?.avatar || (isAiru ? airuEmblem : '');
+  const src = card?.avatar || '';
   return (
     <div
       className={'avatar ' + (src ? 'has-image ' : '') + className}

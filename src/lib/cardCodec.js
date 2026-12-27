@@ -1,4 +1,7 @@
 import { uid, hashString } from './utils.js';
+import { expandWorldbookIds } from './worldbook.js';
+import { defaultStatsForCard, normalizeStatDefs } from '../../shared/cardStats.mjs';
+import { applyStatsToText, effectiveStatsFromGameState, normalizeInstanceStats } from './instanceStats.js';
 
 export const THEME_PALETTES = [
   { accent: '#b5424c', from: '#3a1b23', to: '#7c2c36', ink: '#fff6ee' },
@@ -22,9 +25,12 @@ export function normalizeCard(raw, extras = {}) {
   const name = String(d.name || source.name || '未命名角色').trim() || '未命名角色';
   const baseTheme = themeForName(name);
   const theme = { ...baseTheme, ...(ext.theme || d.theme || {}) };
+  const cardId = extras.id || source.id || d.id || uid('card');
+  const rawStats = Array.isArray(d.stats) ? d.stats : Array.isArray(ext.stats) ? ext.stats : Array.isArray(source.stats) ? source.stats : null;
   const card = {
-    id: extras.id || source.id || d.id || uid('card'),
+    id: cardId,
     name,
+    category: String(d.category || ext.category || source.category || '').trim(),
     subtitle: d.subtitle || ext.subtitle || '',
     source: d.source || ext.source || '',
     glyph: ext.glyph || d.glyph || name.slice(0, 1),
@@ -44,6 +50,7 @@ export function normalizeCard(raw, extras = {}) {
     alternateGreetings: Array.isArray(d.alternate_greetings) ? d.alternate_greetings : Array.isArray(d.alternateGreetings) ? d.alternateGreetings : [],
     creator: d.creator || ext.creator || '',
     cardVersion: d.character_version || d.cardVersion || '1.0',
+    stats: normalizeStatDefs(rawStats !== null ? rawStats : defaultStatsForCard({ id: cardId, name })),
     worldbookIds: Array.isArray(extras.worldbookIds) ? extras.worldbookIds : Array.isArray(ext.worldbookIds) ? ext.worldbookIds : Array.isArray(d.worldbookIds) ? d.worldbookIds : [],
     isBuiltin: Boolean(source.isBuiltin || extras.isBuiltin),
     createdAt: source.createdAt || new Date().toISOString(),
@@ -74,6 +81,7 @@ function normalizePosition(value) {
 export function normalizeWorldEntry(raw, index = 0) {
   const e = raw && typeof raw === 'object' ? raw : {};
   const id = String(e.id ?? e.uid ?? ('entry_' + index));
+  const ex = e.extensions && typeof e.extensions === 'object' ? e.extensions : {};
   return {
     id,
     comment: String(e.comment || e.title || e.name || '未命名条目'),
@@ -85,11 +93,11 @@ export function normalizeWorldEntry(raw, index = 0) {
     order: Number.isFinite(Number(e.order ?? e.insertion_order)) ? Number(e.order ?? e.insertion_order) : 100,
     position: normalizePosition(e.position),
     depth: Number.isFinite(Number(e.depth)) ? Number(e.depth) : 4,
-    probability: Number.isFinite(Number(e.probability)) ? Number(e.probability) : 100,
-    caseSensitive: Boolean(e.caseSensitive ?? e.case_sensitive),
-    selectiveLogic: e.selectiveLogic || (e.extensions && e.extensions.selectiveLogic) || 'and_any',
-    useRegex: Boolean(e.useRegex ?? e.use_regex),
-    ignoreBudget: Boolean(e.ignoreBudget),
+    probability: Number.isFinite(Number(e.probability ?? ex.probability)) ? Number(e.probability ?? ex.probability) : 100,
+    caseSensitive: Boolean(e.caseSensitive ?? e.case_sensitive ?? ex.case_sensitive ?? ex.caseSensitive),
+    selectiveLogic: e.selectiveLogic || ex.selectiveLogic || 'and_any',
+    useRegex: Boolean(e.useRegex ?? e.use_regex ?? ex.use_regex ?? ex.useRegex),
+    ignoreBudget: Boolean(e.ignoreBudget ?? ex.ignoreBudget ?? ex.ignore_budget),
   };
 }
 
@@ -101,15 +109,16 @@ export function normalizeWorldbook(raw, extras = {}) {
     name: String(src.name || extras.name || '未命名世界书'),
     description: String(src.description || ''),
     embeddedFor: src.embeddedFor || extras.embeddedFor || null,
+    parentId: String((src.extensions && src.extensions.moyu && src.extensions.moyu.parentId) || src.parentId || ''),
     createdAt: src.createdAt || new Date().toISOString(),
     updatedAt: src.updatedAt || new Date().toISOString(),
     entries: entriesRaw.map((e, i) => normalizeWorldEntry(e, i)),
   };
 }
 
-export function newBlankWorldbook(name = '新世界书') {
+export function newBlankWorldbook(name = '新世界书', parentId = '') {
   const now = new Date().toISOString();
-  return { id: uid('wb'), name, description: '', embeddedFor: null, createdAt: now, updatedAt: now, entries: [] };
+  return { id: uid('wb'), name, description: '', embeddedFor: null, parentId: parentId || '', createdAt: now, updatedAt: now, entries: [] };
 }
 
 export function importCardJson(text) {
@@ -124,18 +133,31 @@ export function importCardJson(text) {
     return { card, worldbook };
   }
   const card = normalizeCard(raw);
+  const moyuExt = (raw && raw.data && raw.data.extensions && raw.data.extensions.moyu) || (raw && raw.extensions && raw.extensions.moyu) || {};
   let worldbook = null;
-  const cb = (raw && raw.data && raw.data.character_book) || (raw && raw.character_book);
-  if (cb && typeof cb === 'object') {
-    worldbook = normalizeWorldbook(cb, { name: cb.name || (card.name + ' · 卡内世界书'), embeddedFor: card.id });
-    card.worldbookIds = [worldbook.id];
+  let worldbooks = [];
+  if (Array.isArray(moyuExt.worldbooks) && moyuExt.worldbooks.length) {
+    worldbooks = moyuExt.worldbooks.map((b, i) => normalizeWorldbook(b, { id: b && b.id ? b.id : ('wb_import_' + i), embeddedFor: card.id }));
+    const ids = new Set(worldbooks.map((b) => b.id));
+    for (const b of worldbooks) if (b.parentId && (!ids.has(b.parentId) || b.parentId === b.id)) b.parentId = '';
+    worldbook = worldbooks.find((b) => !b.parentId) || worldbooks[0] || null;
+    const direct = (card.worldbookIds || []).filter((id) => ids.has(id));
+    card.worldbookIds = direct.length ? direct : worldbooks.filter((b) => !b.parentId).map((b) => b.id);
+  } else {
+    const cb = (raw && raw.data && raw.data.character_book) || (raw && raw.character_book);
+    if (cb && typeof cb === 'object') {
+      worldbook = normalizeWorldbook(cb, { name: cb.name || (card.name + ' · 卡内世界书'), embeddedFor: card.id });
+      card.worldbookIds = [worldbook.id];
+      worldbooks = [worldbook];
+    }
   }
-  return { card, worldbook };
+  return { card, worldbook, worldbooks };
 }
 
 export function toCardV2(card, worldbooks = []) {
-  const ids = new Set(card.worldbookIds || []);
-  const bound = worldbooks.filter((b) => ids.has(b.id));
+  const ids = expandWorldbookIds(card.worldbookIds || [], worldbooks, card.id || '');
+  const idSet = new Set(ids);
+  const bound = worldbooks.filter((b) => idSet.has(b.id));
   const book = bound[0] || null;
   const data = {
     name: card.name,
@@ -154,14 +176,21 @@ export function toCardV2(card, worldbooks = []) {
     extensions: {
       moyu: {
         theme: card.theme,
+        stats: normalizeStatDefs(card.stats),
         glyph: card.glyph,
         cover: card.cover || '',
         avatar: card.avatar || '',
         subtitle: card.subtitle || '',
         source: card.source || '',
+        category: card.category || '',
         worldbookIds: card.worldbookIds || [],
         userName: card.userName || '',
         userPersona: card.userPersona || '',
+        // 完整保留大小世界书结构，避免重新导入时只剩合并条目。
+        worldbooks: bound.map((b) => ({
+          id: b.id, name: b.name, description: b.description || '', parentId: b.parentId || '', embeddedFor: b.embeddedFor || null,
+          entries: (b.entries || []).map((e) => ({ ...e, keys: [...(e.keys || [])], secondaryKeys: [...(e.secondaryKeys || [])] })),
+        })),
         exportedAt: new Date().toISOString(),
       },
     },
@@ -174,7 +203,7 @@ export function toCardV2(card, worldbooks = []) {
       token_budget: 1600,
       recursive_scanning: false,
       extensions: {},
-      entries: book.entries.map((e, i) => ({
+      entries: bound.flatMap((b) => b.entries || []).map((e, i) => ({
         id: i,
         keys: e.keys || [],
         secondary_keys: e.secondaryKeys || [],
@@ -186,7 +215,10 @@ export function toCardV2(card, worldbooks = []) {
         enabled: e.enabled !== false,
         position: e.position === 'after' ? 'after_char' : 'before_char',
         use_regex: Boolean(e.useRegex),
-        extensions: { probability: e.probability ?? 100, case_sensitive: Boolean(e.caseSensitive), selectiveLogic: e.selectiveLogic || 'and_any' },
+        probability: e.probability ?? 100,
+        case_sensitive: Boolean(e.caseSensitive),
+        ignore_budget: Boolean(e.ignoreBudget),
+        extensions: { probability: e.probability ?? 100, case_sensitive: Boolean(e.caseSensitive), selectiveLogic: e.selectiveLogic || 'and_any', use_regex: Boolean(e.useRegex), ignore_budget: Boolean(e.ignoreBudget) },
       })),
     };
   }
@@ -225,7 +257,7 @@ export function toWorldbookST(book) {
       useRegex: Boolean(e.useRegex),
     };
   });
-  return { name: book.name, description: book.description || '', entries };
+  return { name: book.name, description: book.description || '', entries, extensions: { moyu: { parentId: book.parentId || '' } } };
 }
 
 export function importWorldbookJson(text) {
@@ -255,11 +287,14 @@ export function toChatMarkdown(chat, card, instance) {
   lines.push('');
   lines.push('---');
   lines.push('');
+  const baseStats = card ? normalizeInstanceStats(card, instance && instance.stats) : {};
+  const curStats = card ? effectiveStatsFromGameState(card, chat.gameState) : null;
+  const exportStats = curStats ? { ...baseStats, ...curStats } : baseStats;
   for (const m of chat.messages || []) {
     const who = m.role === 'assistant' ? ((instance && instance.name) || (card && card.name) || '角色') : m.role === 'system' ? '系统' : '你';
     lines.push('### ' + who);
     lines.push('');
-    lines.push(m.content || '');
+    lines.push(m.role === 'assistant' && card ? applyStatsToText(m.content || '', card, exportStats) : (m.content || ''));
     lines.push('');
   }
   return lines.join('\n');

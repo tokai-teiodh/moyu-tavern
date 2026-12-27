@@ -78,9 +78,82 @@ export function scanEntries(entries, text, options = {}) {
   return { entries: kept, usedTokens: used, totalHits: hits.length };
 }
 
-export function scanWorldbooks(worldbookIds, worldbooks, text, budget = 1600) {
-  const idSet = new Set(worldbookIds || []);
-  const books = (worldbooks || []).filter((b) => idSet.has(b.id));
+export function getChildWorldbooks(worldbooks, parentId) {
+  return (worldbooks || []).filter((b) => b.parentId === parentId);
+}
+
+function ownerIdList(owner) {
+  if (Array.isArray(owner)) return owner.filter(Boolean);
+  return owner ? [owner] : [];
+}
+
+function ownerAllowsBook(book, ownerCardId) {
+  const owners = ownerIdList(ownerCardId);
+  return !owners.length || !book.embeddedFor || owners.includes(book.embeddedFor);
+}
+
+export function getChildWorldbooksForOwner(worldbooks, parentId, ownerCardId = '') {
+  return (worldbooks || []).filter((b) => b.parentId === parentId && ownerAllowsBook(b, ownerCardId));
+}
+
+// 选中大世界书时向下带上小世界书；只选中小世界书时向上加载大世界书本身（界面不选中、也不带入同级小书）。
+export function expandWorldbookIds(worldbookIds, worldbooks, ownerCardId = '') {
+  const all = worldbooks || [];
+  const byId = new Map(all.map((b) => [b.id, b]));
+  const childrenOf = new Map();
+  for (const b of all) {
+    const pid = b.parentId && byId.has(b.parentId) ? b.parentId : '';
+    if (!pid) continue;
+    if (!childrenOf.has(pid)) childrenOf.set(pid, []);
+    childrenOf.get(pid).push(b);
+  }
+  const out = [];
+  const seen = new Set();
+  const add = (id) => {
+    if (!id || seen.has(id) || !byId.has(id)) return false;
+    seen.add(id);
+    out.push(id);
+    return true;
+  };
+  const visitDown = (id, fromParent = false) => {
+    const book = byId.get(id);
+    if (!book) return;
+    // 随父书展开时跳过属于其他角色卡的专属小世界书；不传 ownerCardId 时保持旧行为。
+    if (fromParent && !ownerAllowsBook(book, ownerCardId)) return;
+    if (!add(id)) return;
+    for (const child of childrenOf.get(id) || []) visitDown(child.id, true);
+  };
+  for (const id of worldbookIds || []) {
+    const book = byId.get(id);
+    if (!book) continue;
+    if (book.parentId && byId.has(book.parentId)) add(book.parentId);
+    visitDown(id, false);
+  }
+  return out;
+}
+
+// 勾选大书：自动勾上名下属于该角色的小书；取消大书一并取消。勾选小书：只存小书，大书内容由 expand 自动加载。
+export function toggleWorldbookSelection(worldbookIds, worldbooks, bookId, ownerCardId = '') {
+  const list = Array.isArray(worldbookIds) ? worldbookIds : [];
+  const byId = new Map((worldbooks || []).map((b) => [b.id, b]));
+  const book = byId.get(bookId);
+  if (!book) return list;
+  const has = list.includes(bookId);
+  const isRoot = !book.parentId || !byId.has(book.parentId);
+  if (has) {
+    if (!isRoot) return list.filter((id) => id !== bookId);
+    const childIds = new Set(getChildWorldbooksForOwner(worldbooks, bookId, ownerCardId).map((b) => b.id));
+    return list.filter((id) => id !== bookId && !childIds.has(id));
+  }
+  if (!isRoot) return [...new Set([...list, bookId])];
+  const add = [bookId, ...getChildWorldbooksForOwner(worldbooks, bookId, ownerCardId).map((b) => b.id)];
+  return [...new Set([...list, ...add])];
+}
+
+export function scanWorldbooks(worldbookIds, worldbooks, text, budget = 1600, ownerCardId = '') {
+  const allBooks = worldbooks || [];
+  const byId = new Map(allBooks.map((b) => [b.id, b]));
+  const books = expandWorldbookIds(worldbookIds, allBooks, ownerCardId).map((id) => byId.get(id)).filter(Boolean);
   const allEntries = [];
   for (const book of books) {
     for (const entry of book.entries || []) allEntries.push({ ...entry, bookId: book.id, bookName: book.name });

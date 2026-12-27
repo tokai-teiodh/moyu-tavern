@@ -1,38 +1,66 @@
-import { Archive, BookOpen, Braces, Brain, Calculator, ChevronRight, KeyRound, Loader2, MessageSquarePlus, Pencil, Plus, RotateCcw, User, X } from 'lucide-react';
+import { Archive, BookOpen, Braces, Brain, Calculator, ChevronRight, KeyRound, Loader2, MessageSquarePlus, NotebookPen, Pencil, Plus, RotateCcw, User, X } from 'lucide-react';
 import { Avatar, Switch } from './ui.jsx';
 import { plainSnippet } from '../lib/markdown.js';
 import { estimateTokens, formatTime, truncate } from '../lib/utils.js';
 import InstanceStatsFields from './InstanceStatsFields.jsx';
-import { getInstanceStatDefs, normalizeInstanceStats } from '../lib/instanceStats.js';
-import { activePluginsForCard } from '../lib/pluginCore.js';
+import { getBarStatDefs, getInstanceStatDefs, getRadarStatDefs, normalizeInstanceStats } from '../lib/instanceStats.js';
+import StatBars from './StatBars.jsx';
+import StoryToolsPanel from './StoryToolsPanel.jsx';
+import { expandWorldbookIds } from '../lib/worldbook.js';
+import { activePluginsForCard, activePluginsForCards } from '../lib/pluginCore.js';
 import StatsRadar from './StatsRadar.jsx';
 import { THINKING_EFFORTS, isDeepSeekSettings } from '../lib/thinking.js';
 
 const TABS = [
   { id: 'character', label: '角色', icon: User },
-  { id: 'world', label: '世界', icon: BookOpen },
-  { id: 'context', label: '上下文', icon: Braces },
-  { id: 'state', label: '数值', icon: Calculator },
+  { id: 'story', label: '剧情', icon: BookOpen },
+  { id: 'status', label: '状态', icon: Calculator },
 ];
 
 export default function Inspector({
-  card, instance, instances, chat, chats, worldbooks, settings, prompt, lastMeta, compressing, onCompressContext, onResetGameState,
-  tab, onTab, onClose, onNewInstance, onEditCard, onStartChatWithInstance, onToggleWorldbook, onOpenWorlds, onUpdateInstanceStats, onChangeSettings, plugins = [],
+  card, instance, groupMembers = [], instances, chat, chats, worldbooks, settings, prompt, lastMeta, compressing, onCompressContext, onResetGameState, onEditGroup,
+  tab, onTab, onClose, onNewInstance, onEditCard, onStartChatWithInstance, onToggleWorldbook, onOpenWorlds, onUpdateInstanceStats, onChangeSettings, onChangeChat, plugins = [],
 }) {
-  const cardInstances = (instances || []).filter((i) => i.cardId === (card && card.id));
+  const activeTab = tab === 'story' || tab === 'world' || tab === 'record' ? 'story' : (tab === 'status' || tab === 'context' || tab === 'state' ? 'status' : 'character');
+  const isGroup = Array.isArray(groupMembers) && groupMembers.length > 1;
+  const groupOwnerIds = isGroup ? groupMembers.map((m) => m.card.id) : [card ? card.id : ''];
+  const cardInstances = (instances || []).filter((i) => i.cardId === (card && card.id) && !i.groupChatId);
   const boundIds = chat.worldbookIds || [];
+  const orderedWorldbooks = (() => {
+    const ids = new Set((worldbooks || []).map((b) => b.id));
+    const roots = (worldbooks || []).filter((b) => !b.parentId || !ids.has(b.parentId));
+    const out = [];
+    for (const root of roots) {
+      out.push(root);
+      for (const child of (worldbooks || []).filter((b) => b.parentId === root.id)) out.push(child);
+    }
+    return out;
+  })();
+  const cardBookCount = expandWorldbookIds((card && card.worldbookIds) || [], worldbooks || [], card ? card.id : '').length;
+  const chatBookOwners = Array.isArray(chat.groupCardIds) && chat.groupCardIds.length > 1 ? chat.groupCardIds : (card ? [card.id] : []);
+  const chatWorldbooks = orderedWorldbooks.filter((b) => !b.embeddedFor || chatBookOwners.includes(b.embeddedFor));
   const chatCount = (id) => (chats || []).filter((c) => c.instanceId === id).length;
   const activated = (lastMeta && lastMeta.activated) || [];
   const liveEntries = prompt && prompt.scan ? prompt.scan.entries.map((e) => ({ comment: e.entry.comment, matchedKeys: e.matchedKeys || [], order: e.entry.order, bookName: e.bookName })) : [];
   const shownActivated = activated.length ? activated : liveEntries;
   const isApi = settings.mode === 'api' && settings.apiKey && settings.model;
-  const gameState = chat.gameState;
+  const stateMember = isGroup ? groupMembers.find((m) => chat.memberGameStates && chat.memberGameStates[m.card.id]) : null;
+  const gameState = stateMember ? chat.memberGameStates[stateMember.card.id] : chat.gameState;
   const activePluginList = (prompt && prompt.activePlugins) || [];
   const lastOps = (lastMeta && lastMeta.stateApplied && lastMeta.stateApplied.ops) || [];
   const deepseekReady = settings.mode === 'api' && settings.apiKey && settings.model && isDeepSeekSettings(settings);
   const canThink = Boolean(deepseekReady && settings.outputReasoning);
   const effort = settings.thinkingEffort || 'medium';
-  const radarOn = card ? activePluginsForCard(plugins, settings.pluginEnabled || {}, card.id).some((p) => p.hook === 'stat-radar') : false;
+  const activePluginDefs = card
+    ? (isGroup ? activePluginsForCards(plugins, settings.pluginEnabled || {}, groupOwnerIds) : activePluginsForCard(plugins, settings.pluginEnabled || {}, card.id))
+    : [];
+  const radarOn = activePluginDefs.some((p) => p.hook === 'stat-radar');
+  const promptHooks = new Set(activePluginList.map((p) => p.hook));
+  const recordFlags = {
+    time: promptHooks.has('time-system') || activePluginDefs.some((p) => p.hook === 'time-system'),
+    timeline: promptHooks.has('timeline-system') || activePluginDefs.some((p) => p.hook === 'timeline-system'),
+    notes: promptHooks.has('note-book') || activePluginDefs.some((p) => p.hook === 'note-book'),
+  };
 
   return (
     <aside className="inspector">
@@ -41,7 +69,7 @@ export default function Inspector({
           {TABS.map((t) => {
             const Icon = t.icon;
             return (
-              <button key={t.id} role="tab" aria-selected={tab === t.id} className={'insp-tab ' + (tab === t.id ? 'is-active' : '')} onClick={() => onTab(t.id)}>
+              <button key={t.id} role="tab" aria-selected={activeTab === t.id} className={'insp-tab ' + (activeTab === t.id ? 'is-active' : '')} onClick={() => onTab(t.id)}>
                 <Icon size={14} /> {t.label}
               </button>
             );
@@ -53,7 +81,7 @@ export default function Inspector({
       <div className={'thinking-bar ' + (canThink ? 'is-on' : 'is-off')}>
         <div className="thinking-bar-head">
           <span><Brain size={13} /> 思考强度</span>
-          <em>{!deepseekReady ? '仅 DeepSeek API 可用' : settings.outputReasoning ? '输出思维链 · 已开启' : '在设置中开启输出思维链'}</em>
+          <em>{!deepseekReady ? '仅 DeepSeek API 可用' : !settings.outputReasoning ? '思考未开启' : settings.showReasoning ? '显示思维链' : '不显示思维链'}</em>
         </div>
         <div className="thinking-seg" role="group" aria-label="思考强度">
           {THINKING_EFFORTS.map((item) => (
@@ -63,7 +91,8 @@ export default function Inspector({
       </div>
 
       <div className="insp-body">
-        {tab === 'character' && card ? (
+        <div className="insp-pane" key={tab}>
+        {activeTab === 'character' && card ? (
           <>
             <div className={'insp-hero ' + (card.cover ? 'has-cover' : '')} style={{ background: card.theme.to, color: card.theme.ink }}>
               {card.cover ? <img className="insp-hero-cover" src={card.cover} alt="" draggable="false" /> : null}
@@ -71,27 +100,64 @@ export default function Inspector({
               <div className="insp-hero-pattern" aria-hidden="true" />
               {!card.cover ? <div className="insp-hero-glyph">{card.glyph}</div> : null}
               <div className="insp-hero-text">
-                <div className="insp-hero-eyebrow">正在对话</div>
-                <div className="insp-hero-name">{instance?.name || card.name}</div>
-                <div className="insp-hero-sub">{card.name}{card.subtitle ? ' · ' + card.subtitle : ''}</div>
+                <div className="insp-hero-eyebrow">{isGroup ? '群聊' : '正在对话'}</div>
+                <div className="insp-hero-name">{isGroup ? chat.title : (instance?.name || card.name)}</div>
+                <div className="insp-hero-sub">{isGroup ? groupMembers.map((m) => m.card.name).join(' / ') : card.name + (card.subtitle ? ' · ' + card.subtitle : '')}</div>
               </div>
             </div>
-            {instance?.note ? <div className="insp-note">{instance.note}</div> : null}
+            {!isGroup && instance?.note ? <div className="insp-note">{instance.note}</div> : null}
 
             <div className="insp-btn-row">
-              <button className="btn btn-outline btn-sm" onClick={() => onEditCard(card.id)}><Pencil size={13} /> 编辑角色卡</button>
-              <button className="btn btn-primary btn-sm" onClick={onNewInstance}><Plus size={14} /> 新建角色实例</button>
+              <button className="btn btn-outline btn-sm" onClick={() => onEditCard(card.id)}><Pencil size={13} /> {isGroup ? '编辑主角色卡' : '编辑角色卡'}</button>
+              {isGroup ? (
+                <button className="btn btn-primary btn-sm" onClick={() => onEditGroup && onEditGroup()}><Plus size={14} /> 管理群聊</button>
+              ) : (
+                <button className="btn btn-primary btn-sm" onClick={onNewInstance}><Plus size={14} /> 新建角色实例</button>
+              )}
             </div>
 
-            {instance && radarOn && getInstanceStatDefs(card).length ? (
-              <div className="insp-section">
-                <div className="insp-section-title"><span>角色数值 · 六维雷达</span><em>{instance.name}</em></div>
-                <div className="insp-radar-wrap">
-                  <StatsRadar defs={getInstanceStatDefs(card)} stats={normalizeInstanceStats(card, instance.stats)} title="" size={280} />
+            {isGroup ? (
+              <div className="insp-section group-members-panel">
+                <div className="insp-section-title"><span>群成员</span><em>{groupMembers.length}</em></div>
+                <div className="group-member-list">
+                  {groupMembers.map(({ card: mcard, instance: minst }) => (
+                    <div className="group-member-card" key={mcard.id}>
+                      <div className="group-member-head">
+                        <Avatar card={mcard} size={34} />
+                        <div className="group-member-head-text">
+                          <strong>{mcard.name}</strong>
+                          <em>{minst ? minst.name : '独立实例'}{minst && minst.note ? ' · ' + minst.note : ''}</em>
+                        </div>
+                      </div>
+                      {minst && radarOn && getRadarStatDefs(mcard).length ? (
+                        <div className="group-member-radar"><StatsRadar defs={getRadarStatDefs(mcard)} stats={normalizeInstanceStats(mcard, minst.stats)} title="" size={220} /></div>
+                      ) : null}
+                      {minst && radarOn && getBarStatDefs(mcard).length ? <StatBars defs={getBarStatDefs(mcard)} stats={normalizeInstanceStats(mcard, minst.stats)} /> : null}
+                      {minst && radarOn && getInstanceStatDefs(mcard).length ? (
+                        <InstanceStatsFields card={mcard} stats={minst.stats} onChange={(next) => onUpdateInstanceStats && onUpdateInstanceStats(minst.id, normalizeInstanceStats(mcard, next))} hint="" />
+                      ) : null}
+                    </div>
+                  ))}
                 </div>
               </div>
             ) : null}
 
+            {!isGroup && instance && radarOn && getRadarStatDefs(card).length ? (
+              <div className="insp-section">
+                <div className="insp-section-title"><span>角色数值 · 六维雷达</span><em>{instance.name}</em></div>
+                <div className="insp-radar-wrap">
+                  <StatsRadar defs={getRadarStatDefs(card)} stats={normalizeInstanceStats(card, instance.stats)} title="" size={280} />
+                </div>
+              </div>
+            ) : null}
+            {!isGroup && instance && radarOn && getBarStatDefs(card).length ? (
+              <div className="insp-section">
+                <div className="insp-section-title"><span>状态条</span><em>{instance.name}</em></div>
+                <StatBars defs={getBarStatDefs(card)} stats={normalizeInstanceStats(card, instance.stats)} />
+              </div>
+            ) : null}
+
+            {!isGroup ? (
             <div className="insp-section">
               <div className="insp-section-title"><span>这张卡的角色实例</span><em>{cardInstances.length}</em></div>
               <div className="instance-list">
@@ -109,14 +175,14 @@ export default function Inspector({
                   );
                 })}
               </div>
-              <p className="insp-hint">同一张角色卡可以派生多个实例。每个实例拥有独立时间线与对话，角色设定与世界书仍共用同一份。</p>
             </div>
+            ) : null}
 
             <div className="insp-section">
-              <div className="insp-section-title"><span>角色卡摘要</span><button className="text-btn" onClick={() => onEditCard(card.id)}>完整设定 <ChevronRight size={12} /></button></div>
+              <div className="insp-section-title"><span>{isGroup ? '主角色卡摘要' : '角色卡摘要'}</span><button className="text-btn" onClick={() => onEditCard(card.id)}>完整设定 <ChevronRight size={12} /></button></div>
               <div className="insp-kv"><span>出处</span><b>{card.source || '未填写'}</b></div>
               <div className="insp-kv"><span>定位</span><b>{card.subtitle || '未填写'}</b></div>
-              <div className="insp-kv"><span>世界书</span><b>{(card.worldbookIds || []).length} 本绑定</b></div>
+              <div className="insp-kv"><span>世界书</span><b>{cardBookCount} 本绑定{cardBookCount !== (card.worldbookIds || []).length ? '（含小世界书）' : ''}</b></div>
               <div className="insp-quote-text">{truncate(plainSnippet(card.description, 420), 260)}</div>
               <div className="tag-row">
                 {(card.tags || []).map((t) => <span className="tag" key={t}>{t}</span>)}
@@ -126,16 +192,16 @@ export default function Inspector({
             <div className="insp-section">
               <div className="insp-section-title"><span>你的角色</span><button className="text-btn" onClick={() => onEditCard(card.id)}>修改 <ChevronRight size={12} /></button></div>
               <div className="insp-kv"><span>称呼</span><b>{card.userName || '你'}</b></div>
-              {card.userPersona ? <div className="insp-quote-text">{card.userPersona}</div> : <p className="insp-hint">还没有填写你的角色设定，点「修改」到角色卡里补上。</p>}
+              {card.userPersona ? <div className="insp-quote-text">{card.userPersona}</div> : null}
             </div>
 
-            {instance && getInstanceStatDefs(card).length ? (
+            {!isGroup && instance && radarOn && getInstanceStatDefs(card).length ? (
               <div className="insp-section">
                 <div className="insp-section-title"><span>本实例数值</span><em>{instance.name}</em></div>
                 <InstanceStatsFields
                   card={card}
                   stats={instance.stats}
-                  onChange={(next) => onUpdateInstanceStats && onUpdateInstanceStats(normalizeInstanceStats(card, next))}
+                  onChange={(next) => onUpdateInstanceStats && onUpdateInstanceStats(instance.id, normalizeInstanceStats(card, next))}
                   hint="只影响这个实例。之后新建的对话会使用这里的初始值；当前对话可在「数值」页重置。"
                 />
               </div>
@@ -150,22 +216,24 @@ export default function Inspector({
           </>
         ) : null}
 
-        {tab === 'world' ? (
+        {activeTab === 'story' ? (
           <>
             <div className="insp-section">
               <div className="insp-section-title"><span>当前对话的世界书</span><button className="text-btn" onClick={onOpenWorlds}>管理世界书 <ChevronRight size={12} /></button></div>
-              {worldbooks.length === 0 ? <p className="insp-hint">还没有世界书。到「世界书」页新建一本，再回到这里绑定。</p> : null}
               <div className="world-bind-list">
-                {worldbooks.map((book) => {
-                  const on = boundIds.includes(book.id);
+                {chatWorldbooks.map((book) => {
+                  const parentOn = Boolean(book.parentId && boundIds.includes(book.parentId));
+                  const ownOn = boundIds.includes(book.id);
+                  const on = ownOn || parentOn;
+                  const inherited = parentOn;
                   return (
-                    <div key={book.id} className={'world-bind-row ' + (on ? 'is-on' : '')}>
+                    <div key={book.id} className={'world-bind-row ' + (on ? 'is-on ' : '') + (book.parentId ? 'is-child' : 'is-root')}>
                       <div className="world-bind-icon"><BookOpen size={15} /></div>
                       <div className="world-bind-main">
-                        <div className="world-bind-name">{book.name}</div>
-                        <div className="world-bind-desc">{book.entries.length} 条条目 · {truncate(book.description || '无描述', 46)}</div>
+                        <div className="world-bind-name">{book.parentId ? '↳ ' : ''}{book.name}{book.parentId ? ' · 小世界书' : ''}</div>
+                        <div className="world-bind-desc">{inherited ? '随所属大世界书启用 · ' : ''}{book.entries.length} 条条目 · {truncate(book.description || '无描述', 46)}</div>
                       </div>
-                      <Switch checked={on} onChange={() => onToggleWorldbook(book.id)} label={'绑定世界书 ' + book.name} />
+                      <Switch checked={on} disabled={inherited} onChange={() => onToggleWorldbook(book.id)} label={'绑定世界书 ' + book.name} />
                     </div>
                   );
                 })}
@@ -174,9 +242,7 @@ export default function Inspector({
 
             <div className="insp-section">
               <div className="insp-section-title"><span>本轮触发的条目</span><em>{shownActivated.length}</em></div>
-              {shownActivated.length === 0 ? (
-                <p className="insp-hint">发送一条消息后，这里会列出本轮被关键词或常驻规则命中的世界书条目。</p>
-              ) : (
+              {shownActivated.length === 0 ? null : (
                 <div className="activated-list">
                   {shownActivated.map((item, idx) => (
                     <div className="activated-row" key={(item.bookName || '') + item.comment + idx}>
@@ -197,7 +263,9 @@ export default function Inspector({
           </>
         ) : null}
 
-        {tab === 'context' && card ? (
+        {activeTab === 'status' && card ? (
+          <details className="insp-more">
+            <summary>上下文与提示词</summary>
           <>
             <div className="context-stats">
               <div className="stat-box"><span>消息</span><b>{chat.messages.length}</b></div>
@@ -220,7 +288,7 @@ export default function Inspector({
             </div>
             <div className="insp-section">
               <div className="insp-section-title"><span>已启用插件</span><em>{activePluginList.length}</em></div>
-              {activePluginList.length === 0 ? <p className="insp-hint">当前角色卡没有启用插件。可以在「设置 → 插件」里开关。</p> : (
+              {activePluginList.length === 0 ? null : (
                 <div className="plugin-chip-row">
                   {activePluginList.map((p) => <span className="plugin-chip" key={p.id}>{p.name}</span>)}
                 </div>
@@ -238,7 +306,7 @@ export default function Inspector({
                   <span className="context-lore-name">{e.entry.comment}</span>
                   <span className="context-lore-meta">{e.entry.position === 'after' ? '设定后' : '设定前'} · ≈{e.tokens} tok</span>
                 </div>
-              )) : <p className="insp-hint">当前没有命中的世界书条目。</p>}
+              )) : null}
             </div>
             <div className="insp-section">
               <div className="insp-section-title"><span>上下文预算</span></div>
@@ -247,9 +315,26 @@ export default function Inspector({
               <div className="insp-kv"><span>你的称呼</span><b>{card?.userName || '你'}</b></div>
             </div>
           </>
+          </details>
         ) : null}
 
-        {tab === 'state' ? (
+        {activeTab === 'story' && card ? (
+          <StoryToolsPanel
+            storyTime={chat.storyTime || { current: '', location: '', note: '' }}
+            timeline={chat.timeline || []}
+            notes={chat.notes || []}
+            flags={recordFlags}
+            onAddNote={(payload) => {
+              const item = payload && typeof payload === 'object' ? payload : { text: String(payload || '') };
+              const text = String(item.text || '').trim();
+              if (!text || !onChangeChat) return;
+              onChangeChat({ notes: [...(chat.notes || []), { id: item.id || ('note_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)), text, createdAt: item.createdAt || new Date().toISOString() }] });
+            }}
+            onDeleteNote={(id) => onChangeChat && onChangeChat({ notes: (chat.notes || []).filter((x, i) => (x && typeof x === 'object' ? (x.id != null ? x.id : i) : i) !== id) })}
+          />
+        ) : null}
+
+        {activeTab === 'status' ? (
           gameState ? (
             <>
               <div className="state-hero">
@@ -279,17 +364,19 @@ export default function Inspector({
                     <span className="ledger-text">{op.text}</span>
                     <span className="ledger-calc">{op.before} → {op.after}</span>
                   </div>
-                )) : <p className="insp-hint">发送一条带数值变动的消息（例如“去坊市买一枚聚气丹”），这里会列出程序计算出的变动。</p>}
-              </div>
-              <div className="state-note">
-                模型只提交「发生了什么变动」，不负责算余额；程序按上下限校验后写回权威状态，并在下一轮注入上下文。关闭「数值账本 · 程序计算」插件即可停用。
+                )) : null}
               </div>
               <button className="btn btn-danger-ghost btn-sm state-reset" onClick={onResetGameState}><RotateCcw size={13} /> 重置本对话数值</button>
             </>
           ) : (
-            <p className="insp-hint">本对话没有启用数值账本。把角色卡换成《问道长生》，或在「设置 → 插件」里开启「数值账本 · 程序计算」后，这里会显示由程序维护的灵石、气血、修为等状态。</p>
+            <div className="state-empty">
+              <div className="state-empty-mark">—</div>
+              <h3>本对话没有数值需要</h3>
+              <p>这张角色卡没有程序数值账本，对话直接进行。</p>
+            </div>
           )
         ) : null}
+        </div>
       </div>
     </aside>
   );

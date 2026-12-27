@@ -51,12 +51,21 @@ function readBody(req) {
   });
 }
 
+function backupCorruptFile(file) {
+  const backup = file + '.corrupt-' + Date.now() + '.json';
+  try { fs.renameSync(file, backup); return backup; } catch {}
+  try { fs.copyFileSync(file, backup); return backup; } catch {}
+  return '';
+}
+
 function readDataFile() {
+  if (!fs.existsSync(DATA_FILE)) return null;
+  const raw = fs.readFileSync(DATA_FILE, 'utf8');
   try {
-    if (!fs.existsSync(DATA_FILE)) return null;
-    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    return JSON.parse(raw);
   } catch (err) {
-    return null;
+    const backup = backupCorruptFile(DATA_FILE);
+    throw new Error('本地数据文件损坏，无法解析。' + (backup ? '原文件已保留为：' + backup : '请先备份当前数据文件再重试。'));
   }
 }
 
@@ -112,8 +121,10 @@ function streamChatHttp(req, res, body) {
   streamChat({
     settings: body.settings || {},
     messages: body.messages || [],
+    webSearch: Boolean(body.webSearch),
     onDelta: (delta) => writeEvent({ streamId, delta }),
     onReasoningDelta: (delta) => writeEvent({ streamId, reasoning: delta }),
+    onSearch: (info) => writeEvent({ streamId, search: info }),
   }).then((result) => {
     writeEvent({ streamId, done: true, content: (result && result.content) || '', reasoning: (result && result.reasoning) || '' });
     if (!res.writableEnded) res.end();

@@ -129,12 +129,12 @@ export function stripStatePatch(text) {
   return String(text || '').replace(/<state-patch>[\s\S]*?(?:<\/state-patch>|$)/gi, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export function buildStateSection(state) {
+export function buildStateSection(state, title = '权威数值状态（由程序维护，禁止自行加减）') {
   if (!state) return '';
   const snapshot = clone(state);
   delete snapshot.updatedAt;
   return [
-    '## 权威数值状态（由程序维护，禁止自行加减）',
+    '## ' + title,
     '下面 JSON 是当前唯一可信的数值。你只负责叙事与提交变动指令；不要自己计算新余额，也不要在正文里复述加减过程。',
     '',
     '当前状态：' + JSON.stringify(snapshot),

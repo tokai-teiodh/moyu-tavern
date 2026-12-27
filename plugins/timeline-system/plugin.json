@@ -1,0 +1,15 @@
+{
+  "id": "timeline-system",
+  "name": "时间线系统 · 事件轴",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "把玩家记录的时间线事件作为权威前后顺序注入提示词，减少模型把先发生的事说成后发生或忘记旧事件。",
+  "category": "writing",
+  "defaultEnabled": true,
+  "hook": "timeline-system",
+  "placement": "before",
+  "order": 55,
+  "source": "墨语内置",
+  "tags": ["时间线", "事件轴", "连续性", "提示词注入"],
+  "promptFile": "prompt.md"
+}

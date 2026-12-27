@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowUp, BookOpen, Brain, Calculator, ChevronDown, ChevronUp, Copy, Download, Feather, Loader2, PanelRight, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, ArrowUp, Brain, Calculator, ChevronDown, ChevronUp, Copy, Download, Loader2, PanelRight, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { Avatar } from './ui.jsx';
 import { renderMarkdown } from '../lib/markdown.js';
 import { stripStatePatch } from '../lib/gameState.js';
-import { estimateTokens, formatTime, truncate } from '../lib/utils.js';
+import { parseGroupMessage } from '../lib/groupChat.js';
+import { applyStatsToText, effectiveStatsFromGameState, normalizeInstanceStats } from '../lib/instanceStats.js';
+import { formatTime, truncate } from '../lib/utils.js';
 
 function openerSuggestions(card) {
   const name = String(card?.name || '');
   if (name.includes('问道长生')) return ['开始游戏', '随机', '查看状态卡'];
   if (name.includes('爱如往昔')) return ['「我带了咖啡和两块方糖。」', '「今晚的月亮，很亮。」', '「刚才那场比赛，你跑得很漂亮。」'];
   return ['「你好。」', '这里是什么地方？', '继续说下去吧。'];
+}
+
+function displayStatsFor(card, instance, gameState) {
+  if (!card) return {};
+  const base = normalizeInstanceStats(card, instance && instance.stats);
+  const cur = effectiveStatsFromGameState(card, gameState);
+  return cur ? { ...base, ...cur } : base;
 }
 
 function ReasoningBlock({ reasoning, pending }) {
@@ -29,17 +38,27 @@ function ReasoningBlock({ reasoning, pending }) {
   );
 }
 
-function MessageBubble({ message, card, instance, isLastAssistant, isLast, onCopy, onRegenerate, onDelete, onOpenInspector, streaming, showReasoning }) {
-  const visibleContent = useMemo(() => stripStatePatch(message.content), [message.content]);
-  const html = useMemo(() => renderMarkdown(visibleContent), [visibleContent]);
+function MessageBubble({ message, card, instance, groupMembers = [], formerMembers = [], displayStats, isLastAssistant, isLast, onCopy, onRegenerate, onDelete, onOpenInspector, streaming, showReasoning }) {
   const isUser = message.role === 'user';
+  const rawVisible = useMemo(() => stripStatePatch(message.content), [message.content]);
+  const groupMode = !isUser && Array.isArray(groupMembers) && groupMembers.length > 1;
+  const ownStats = displayStats || normalizeInstanceStats(card, instance && instance.stats);
+  // 显示与提示词保持同一套数值：助手消息里的旧状态数字与阶段词按当前实例 / 程序状态改写。
+  const visibleContent = useMemo(() => (isUser || groupMode ? rawVisible : applyStatsToText(rawVisible, card, ownStats)), [rawVisible, isUser, groupMode, card, ownStats]);
+  // 被移出群聊或删除的角色留下的历史发言仍按原角色名显示，不归到其他成员名下。
+  const allMembers = useMemo(() => [
+    ...groupMembers.map((m) => ({ ...m, former: false })),
+    ...(Array.isArray(formerMembers) ? formerMembers : []).map((f) => ({ card: f, instance: null, gameState: null, former: true })),
+  ], [groupMembers, formerMembers]);
+  const groupParsed = useMemo(() => (groupMode && rawVisible ? parseGroupMessage(rawVisible, allMembers) : null), [groupMode, rawVisible, allMembers]);
+  const html = useMemo(() => renderMarkdown(visibleContent), [visibleContent]);
   const pending = Boolean(streaming && streaming.messageId === message.id) || Boolean(message.meta && message.meta.pending);
   const isError = Boolean(message.meta && message.meta.error);
-  const mode = message.meta && message.meta.mode;
-  const modeLabel = mode === 'api' ? (message.meta.model || 'API') : mode === 'seed' ? '内置开场' : '演示回复';
-  const loreNames = (message.meta && message.meta.worldbookNames) || [];
   const stateApplied = (message.meta && message.meta.stateApplied) || null;
   const reasoning = showReasoning ? String((message.meta && message.meta.reasoning) || '').trim() : '';
+  const searches = (message.meta && Array.isArray(message.meta.searches)) ? message.meta.searches : [];
+  const wakeInfo = message.meta && message.meta.wakeInfo ? message.meta.wakeInfo : null;
+  const wakeNames = wakeInfo && Array.isArray(wakeInfo.names) ? wakeInfo.names : [];
 
   const handleMarkdownClick = (e) => {
     const btn = e.target.closest ? e.target.closest('.md-copy') : null;
@@ -71,32 +90,18 @@ function MessageBubble({ message, card, instance, isLastAssistant, isLast, onCop
     );
   }
 
-  return (
-    <div className={'msg-row msg-assistant ' + (isError ? 'is-error ' : '') + (message.meta && message.meta.opening ? 'is-opening' : '')}>
-      <Avatar card={card} size={36} className="msg-avatar" />
-      <div className="msg-main">
-        <div className="msg-meta">
-          <span className="msg-sender msg-sender-char">{instance?.name || card?.name || '角色'}</span>
-          <span className="msg-style-badge">{modeLabel}</span>
-          <span className="msg-time">{formatTime(message.createdAt)}</span>
-        </div>
-        {reasoning ? <ReasoningBlock reasoning={reasoning} pending={pending} /> : null}
-        <div className={'msg-bubble assistant-bubble ' + (isError ? 'error-bubble' : '')}>
-          {visibleContent ? (
-            <div className="markdown-body" onClick={handleMarkdownClick} dangerouslySetInnerHTML={{ __html: html }} />
-          ) : (
-            <div className="typing-row"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /><span className="typing-label">正在落笔…</span></div>
-          )}
-          {pending && visibleContent ? <span className="typing-caret" /> : null}
-        </div>
-        {loreNames.length > 0 ? (
-          <button className="lore-tags" onClick={() => onOpenInspector('world')}>
-            <BookOpen size={13} />
-            <span className="lore-tags-label">世界书</span>
-            {loreNames.slice(0, 3).map((n) => <span className="lore-chip" key={n}>{n}</span>)}
-            {loreNames.length > 3 ? <span className="lore-chip lore-more">+{loreNames.length - 3}</span> : null}
-          </button>
-        ) : null}
+  if (groupMode && groupParsed && groupParsed.segments.length) {
+    const segments = groupParsed.segments.map((seg) => {
+      const member = allMembers.find((m) => m.card && m.card.id === seg.cardId) || groupMembers[0];
+      const segCard = member ? member.card : card;
+      const segText = member && member.former
+        ? seg.text
+        : applyStatsToText(seg.text, segCard, displayStatsFor(segCard, member && member.instance, member && member.gameState));
+      return { ...seg, segCard, segText };
+    });
+    const groupCopyText = segments.map((seg) => '【' + (seg.segCard?.name || seg.name || '角色') + '】\n' + seg.segText).join('\n\n');
+    const groupExtras = (
+      <>
         {stateApplied && stateApplied.ops && stateApplied.ops.length ? (
           <button className="state-applied-line" onClick={() => onOpenInspector('state')}>
             <Calculator size={13} />
@@ -107,7 +112,79 @@ function MessageBubble({ message, card, instance, isLastAssistant, isLast, onCop
           </button>
         ) : null}
         <div className="msg-actions">
-          <button className="msg-action" onClick={() => onCopy(stripStatePatch(message.content), '消息已复制')}><Copy size={13} /> 复制</button>
+          <button className="msg-action" onClick={() => onCopy(groupCopyText, '消息已复制')}><Copy size={13} /> 复制</button>
+          {isLastAssistant && !(message.meta && message.meta.opening) ? (
+            <button className="msg-action" onClick={() => onRegenerate(message)} disabled={pending}><RefreshCw size={13} /> 重新生成</button>
+          ) : null}
+          <button className="msg-action" onClick={() => onDelete(message)}><Trash2 size={13} /> 删除</button>
+        </div>
+      </>
+    );
+    return (
+      <div className={'msg-row msg-assistant msg-group ' + (isError ? 'is-error ' : '') + (message.meta && message.meta.opening ? 'is-opening' : '')}>
+        <div className="msg-main group-main">
+          <div className="msg-meta group-meta">
+            <span className="msg-time">{formatTime(message.createdAt)}</span>
+            {searches.length ? <span className="msg-search-chip" title={searches.map((s) => s.query).filter(Boolean).join(' / ')}>已联网检索{searches.length > 1 ? ' ×' + searches.length : ''}</span> : null}
+            {wakeNames.length ? <span className="msg-wake-chip" title={wakeInfo.reason ? '调度理由：' + wakeInfo.reason : '群聊调度 Agent 本轮唤醒的成员'}>本轮唤醒：{wakeNames.join('、')}</span> : null}
+          </div>
+          {reasoning ? <ReasoningBlock reasoning={reasoning} pending={pending} /> : null}
+          {segments.map((seg, i) => {
+            const segCard = seg.segCard;
+            const segHtml = renderMarkdown(seg.segText);
+            return (
+              <div className="group-seg" key={seg.cardId + '-' + i}>
+                <Avatar card={segCard} size={36} className="msg-avatar" />
+                <div className="group-seg-main">
+                  <div className="msg-meta">
+                    <span className="msg-sender msg-sender-char">{segCard?.name || seg.name || '角色'}</span>
+                    {i === 0 ? <span className="msg-time">{formatTime(message.createdAt)}</span> : null}
+                  </div>
+                  <div className={'msg-bubble assistant-bubble ' + (isError ? 'error-bubble' : '')}>
+                    <div className="markdown-body" onClick={handleMarkdownClick} dangerouslySetInnerHTML={{ __html: segHtml }} />
+                    {pending && i === segments.length - 1 ? <span className="typing-caret" /> : null}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          {groupExtras}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={'msg-row msg-assistant ' + (isError ? 'is-error ' : '') + (message.meta && message.meta.opening ? 'is-opening' : '')}>
+      <Avatar card={card} size={36} className="msg-avatar" />
+      <div className="msg-main">
+        <div className="msg-meta">
+          <span className="msg-sender msg-sender-char">{instance?.name || card?.name || '角色'}</span>
+          <span className="msg-time">{formatTime(message.createdAt)}</span>
+          {searches.length ? <span className="msg-search-chip" title={searches.map((s) => s.query).filter(Boolean).join(' / ')}>已联网检索{searches.length > 1 ? ' ×' + searches.length : ''}</span> : null}
+        </div>
+        {reasoning ? <ReasoningBlock reasoning={reasoning} pending={pending} /> : null}
+        <div className={'msg-bubble assistant-bubble ' + (isError ? 'error-bubble' : '')}>
+          {visibleContent ? (
+            <div className="markdown-body" onClick={handleMarkdownClick} dangerouslySetInnerHTML={{ __html: html }} />
+          ) : pending ? (
+            <div className="typing-row"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /><span className="typing-label">正在落笔…</span></div>
+          ) : (
+            <div className="msg-interrupted">回复中断，没有生成内容。可以重新生成。</div>
+          )}
+          {pending && visibleContent ? <span className="typing-caret" /> : null}
+        </div>
+        {stateApplied && stateApplied.ops && stateApplied.ops.length ? (
+          <button className="state-applied-line" onClick={() => onOpenInspector('state')}>
+            <Calculator size={13} />
+            <span className="state-applied-label">程序结算</span>
+            {stateApplied.ops.slice(0, 4).map((op, i) => <span className="state-op-chip" key={i}>{op.text}（{op.before} → {op.after}）</span>)}
+            {stateApplied.ops.length > 4 ? <span className="state-op-chip">+{stateApplied.ops.length - 4}</span> : null}
+            {stateApplied.rejected && stateApplied.rejected.length ? <span className="state-op-chip is-rejected">忽略 {stateApplied.rejected.length} 条</span> : null}
+          </button>
+        ) : null}
+        <div className="msg-actions">
+          <button className="msg-action" onClick={() => onCopy(visibleContent, '消息已复制')}><Copy size={13} /> 复制</button>
           {isLastAssistant && !(message.meta && message.meta.opening) ? (
             <button className="msg-action" onClick={() => onRegenerate(message)} disabled={pending}><RefreshCw size={13} /> 重新生成</button>
           ) : null}
@@ -120,16 +197,15 @@ function MessageBubble({ message, card, instance, isLastAssistant, isLast, onCop
 
 function EmptyChat({ card, instance, onSend }) {
   const suggestions = openerSuggestions(card);
+  const desc = instance?.note || card?.scenario || '';
   return (
     <div className="chat-empty">
       <div className="empty-thread" aria-hidden="true">
         <span /><span /><span />
       </div>
-      <div className="chat-empty-eyebrow"><Feather size={14} /> 尚无对白</div>
-      <h2>第一句话，由你落笔。</h2>
-      <p className="chat-empty-desc">{instance?.note || card?.scenario || '从一句问候开始，故事会自己找到方向。'}</p>
+      <h2>开始对话</h2>
+      {desc ? <p className="chat-empty-desc">{desc}</p> : null}
       <div className="opener-block">
-        <div className="opener-label">或者，从这里开始</div>
         <div className="opener-list">
           {suggestions.map((s) => (
             <button key={s} className="opener-chip" onClick={() => onSend(s)}>
@@ -143,7 +219,7 @@ function EmptyChat({ card, instance, onSend }) {
 }
 
 export default function ChatView({
-  card, instance, chat, messages, settings, streaming, compressing, onCompressContext, onSend, onRegenerate, onCopy, onDeleteMessage,
+  card, instance, groupMembers = [], formerMembers = [], chat, messages, settings, streaming, compressing, onCompressContext, onSend, onRegenerate, onCopy, onDeleteMessage,
   onOpenInspector, onExportChat, inspectorOpen, onToggleInspector, onEditCard,
 }) {
   const scrollRef = useRef(null);
@@ -153,12 +229,12 @@ export default function ChatView({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const isApi = settings.mode === 'api' && settings.apiKey && settings.model;
   const modeLabel = isApi ? (settings.model || 'API 模式') : '演示模式';
-  const showReasoning = Boolean(settings.outputReasoning);
+  const showReasoning = Boolean(settings.showReasoning);
+  const primaryDisplayStats = useMemo(() => displayStatsFor(card, instance, chat && chat.gameState), [card, instance, chat]);
   const lastAssistantIndex = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'assistant') return i;
     return -1;
   }, [messages]);
-  const tokenEstimate = useMemo(() => estimateTokens(messages.map((m) => stripStatePatch(m.content)).join('\n')), [messages]);
   const summaryUpToIndex = chat && chat.summaryUpToId ? messages.findIndex((m) => m.id === chat.summaryUpToId) : -1;
   const archivedCount = summaryUpToIndex >= 0 ? summaryUpToIndex + 1 : 0;
 
@@ -227,12 +303,8 @@ export default function ChatView({
         <div className="chat-head-main" onClick={() => onOpenInspector('character')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpenInspector('character'); }}>
           <Avatar card={card} size={46} />
           <div className="chat-head-text">
-            <div className="chat-head-title">{instance?.name || card?.name || '未知角色'}<span className="head-presence" /></div>
+            <div className="chat-head-title">{chat.groupCardIds && chat.groupCardIds.length > 1 ? chat.title : (instance?.name || card?.name || '未知角色')}<span className="head-presence" /></div>
             <div className="chat-head-sub">
-              <span className="head-card-chip">角色卡 · {card?.name || '未知'}</span>
-              <span className="head-dot-sep">·</span>
-              <span>{(chat.worldbookIds || []).length} 本世界书</span>
-              <span className="head-dot-sep">·</span>
               <span className={'head-mode ' + (isApi ? 'is-api' : '')}>{modeLabel}</span>
             </div>
           </div>
@@ -251,7 +323,6 @@ export default function ChatView({
           <EmptyChat card={card} instance={instance} onSend={send} />
         ) : (
           <div className="message-list" style={{ '--card-accent': (card && card.theme && card.theme.accent) || 'var(--accent)' }}>
-            <div className="story-ornament"><span>第一幕</span></div>
             {chat.contextSummary ? (
               <div className={'summary-card ' + (summaryOpen ? 'is-open' : '')}>
                 <button className="summary-head" onClick={() => setSummaryOpen((v) => !v)}>
@@ -269,6 +340,9 @@ export default function ChatView({
                 message={m}
                 card={card}
                 instance={instance}
+                groupMembers={groupMembers}
+                formerMembers={formerMembers}
+                displayStats={primaryDisplayStats}
                 isLast={i === messages.length - 1}
                 isLastAssistant={i === lastAssistantIndex}
                 onCopy={onCopy}
@@ -298,7 +372,6 @@ export default function ChatView({
           <div className="composer-bar">
             <div className="composer-info">
               <span className={'composer-mode ' + (isApi ? 'is-api' : '')}><Sparkles size={13} /> {modeLabel}</span>
-              <span>≈ {tokenEstimate} tokens</span>
             </div>
             <div className="composer-right">
               {streaming ? <div className="streaming-state"><Loader2 size={14} className="spin" /> 正在落笔…</div> : null}

@@ -17,13 +17,18 @@ function dataFile() {
 }
 
 function readData() {
+  const file = dataFile();
+  if (!fs.existsSync(file)) return null;
+  const raw = fs.readFileSync(file, 'utf8');
   try {
-    const file = dataFile();
-    if (!fs.existsSync(file)) return null;
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return JSON.parse(raw);
   } catch (err) {
+    let backup = '';
+    try { backup = file + '.corrupt-' + Date.now() + '.json'; fs.renameSync(file, backup); } catch {
+      try { backup = file + '.corrupt-' + Date.now() + '.json'; fs.copyFileSync(file, backup); } catch { backup = ''; }
+    }
     console.error('读取数据失败：', err);
-    return null;
+    throw new Error('本地数据文件损坏，无法解析。' + (backup ? '原文件已保留为：' + backup : '请先备份当前数据文件再重试。'));
   }
 }
 
@@ -196,14 +201,18 @@ function registerIpc() {
       const result = await streamChat({
         settings: payload.settings || {},
         messages: payload.messages || [],
+        webSearch: Boolean(payload.webSearch),
         onDelta: (delta) => {
           if (!event.sender.isDestroyed()) event.sender.send('chat:chunk', { streamId, delta });
         },
         onReasoningDelta: (delta) => {
           if (!event.sender.isDestroyed()) event.sender.send('chat:chunk', { streamId, reasoning: delta });
         },
+        onSearch: (info) => {
+          if (!event.sender.isDestroyed()) event.sender.send('chat:chunk', { streamId, search: info });
+        },
       });
-      return { ok: true, content: result.content, reasoning: result.reasoning };
+      return { ok: true, content: result.content, reasoning: result.reasoning, searches: result.searches || [] };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }

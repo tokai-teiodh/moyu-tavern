@@ -1,5 +1,3 @@
-import { useId } from 'react';
-
 const RING_COUNT = 5;
 const BASE_RADIUS = 94;
 const LABEL_GAP = 18;
@@ -85,17 +83,16 @@ const captionStyle = {
 
 const frameStyle = {
   padding: '8px 8px 4px',
-  borderRadius: 14,
+  borderRadius: 6,
   border: '1px solid ' + C.line,
   background: C.paper,
-  boxShadow: '0 6px 18px rgba(50, 34, 18, 0.05)',
 };
 
 const emptyStyle = {
   padding: '18px 12px',
-  borderRadius: 14,
+  borderRadius: 6,
   border: '1px dashed ' + C.line,
-  background: 'rgba(255, 253, 249, 0.6)',
+  background: C.paper,
   fontSize: 12,
   lineHeight: 1.6,
   textAlign: 'center',
@@ -103,8 +100,6 @@ const emptyStyle = {
 };
 
 export default function StatsRadar({ defs, stats, title = '六维图', size = 280, className = '' }) {
-  const uid = useId();
-  const gradientId = 'stats-radar-fill-' + String(uid).replace(/[^a-zA-Z0-9_-]/g, '');
   const axes = normalizeAxes(defs, stats);
   const numericSize = Number(size);
   const maxWidth = Number.isFinite(numericSize) && numericSize > 0 ? numericSize : 280;
@@ -176,13 +171,14 @@ export default function StatsRadar({ defs, stats, title = '六维图', size = 28
     for (let level = RING_COUNT; level >= 1; level--) {
       const ringRadius = BASE_RADIUS * (level / RING_COUNT);
       const ringPoints = points.map((p) => round2(p.cos * ringRadius) + ',' + round2(p.sin * ringRadius)).join(' ');
+      const isOuter = level === RING_COUNT;
       rings.push(
         <polygon
           key={'ring-' + level}
           points={ringPoints}
-          fill={level === RING_COUNT ? 'rgba(255, 253, 249, 0.72)' : 'none'}
-          stroke={level === RING_COUNT ? C.lineStrong : C.lineSoft}
-          strokeWidth={level === RING_COUNT ? 1.1 : 0.9}
+          fill={isOuter ? C.lineSoft : 'none'}
+          stroke={isOuter ? C.line : C.lineSoft}
+          strokeWidth={isOuter ? 1 : 0.9}
           strokeLinejoin="round"
         />,
       );
@@ -208,12 +204,6 @@ export default function StatsRadar({ defs, stats, title = '六维图', size = 28
           }}
         >
           <title>{ariaLabel}</title>
-          <defs>
-            <radialGradient id={gradientId} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" style={{ stopColor: C.accent, stopOpacity: 0.3 }} />
-              <stop offset="100%" style={{ stopColor: C.accent, stopOpacity: 0.1 }} />
-            </radialGradient>
-          </defs>
 
           {rings}
 
@@ -225,7 +215,7 @@ export default function StatsRadar({ defs, stats, title = '六维图', size = 28
               x2={round2(p.axisX)}
               y2={round2(p.axisY)}
               stroke={C.line}
-              strokeWidth="0.9"
+              strokeWidth="1"
             />
           ))}
           <circle cx="0" cy="0" r="1.6" fill={C.accent} fillOpacity="0.35" />
@@ -233,9 +223,10 @@ export default function StatsRadar({ defs, stats, title = '六维图', size = 28
           {count >= 3 ? (
             <polygon
               points={dataPoints}
-              fill={'url(#' + gradientId + ')'}
+              fill={C.accent}
+              fillOpacity="0.18"
               stroke={C.accent}
-              strokeWidth="1.9"
+              strokeWidth="1.75"
               strokeLinejoin="round"
             />
           ) : null}
@@ -244,7 +235,7 @@ export default function StatsRadar({ defs, stats, title = '六维图', size = 28
               points={dataPoints}
               fill="none"
               stroke={C.accent}
-              strokeWidth="1.9"
+              strokeWidth="1.75"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -253,7 +244,7 @@ export default function StatsRadar({ defs, stats, title = '六维图', size = 28
           {points.map((p) => (
             <g key={'dot-' + p.index}>
               <title>{p.fullLabel + '：' + p.value}</title>
-              <circle cx={round2(p.dataX)} cy={round2(p.dataY)} r="3.4" fill={C.paper} stroke={C.accent} strokeWidth="1.8" />
+              <circle cx={round2(p.dataX)} cy={round2(p.dataY)} r="2.8" fill={C.paper} stroke={C.accent} strokeWidth="1.5" />
             </g>
           ))}
 

@@ -3,6 +3,7 @@
 // 并提供基于浏览器 Canvas 的视觉卡片渲染。纯 JS、无第三方依赖。
 
 export const CARD_IMAGE_KEYWORD = 'moyu-card';
+const CARD_PNG_KEYWORDS = ['moyu-card', 'chara', 'ccv3'];
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const KEYWORD_BYTES = (() => {
@@ -175,16 +176,17 @@ function textKeywordRange(bytes, chunk) {
   return null;
 }
 
-function isMoyuCardTextChunk(bytes, chunk) {
-  if (chunk.type !== 'tEXt') return false;
+function textChunkKeyword(bytes, chunk) {
+  if (chunk.type !== 'tEXt') return '';
   const range = textKeywordRange(bytes, chunk);
-  if (!range) return false;
-  const len = range.keywordEnd - range.keywordStart;
-  if (len !== KEYWORD_BYTES.length) return false;
-  for (let i = 0; i < len; i++) {
-    if (bytes[range.keywordStart + i] !== KEYWORD_BYTES[i]) return false;
-  }
-  return true;
+  if (!range) return '';
+  let keyword = '';
+  for (let i = range.keywordStart; i < range.keywordEnd; i++) keyword += String.fromCharCode(bytes[i]);
+  return keyword;
+}
+
+function isMoyuCardTextChunk(bytes, chunk) {
+  return textChunkKeyword(bytes, chunk) === CARD_IMAGE_KEYWORD;
 }
 
 function buildChunk(type, data) {
@@ -253,14 +255,16 @@ export function extractCardPayloadFromPng(pngBytes) {
     let found = null;
     for (const chunk of parsed.chunks) {
       if (chunk.type !== 'tEXt') continue;
-      if (!isMoyuCardTextChunk(bytes, chunk)) continue;
+      const keyword = textChunkKeyword(bytes, chunk);
+      if (!CARD_PNG_KEYWORDS.includes(keyword)) continue;
       const range = textKeywordRange(bytes, chunk);
-      found = { chunk, valueStart: range.valueStart };
+      // 自己的 moyu-card 优先；否则保留最后遇到的 chara / ccv3 标准卡块。
+      if (!found || keyword === CARD_IMAGE_KEYWORD || found.keyword !== CARD_IMAGE_KEYWORD) found = { chunk, valueStart: range.valueStart, keyword };
     }
-    if (!found) return { ok: false, error: 'PNG 中未找到 moyu-card 角色卡数据块' };
+    if (!found) return { ok: false, error: 'PNG 中未找到角色卡数据块（支持 moyu-card / chara / ccv3）' };
     const chunk = found.chunk;
     if (crc32Chunk(bytes, chunk) !== readU32(bytes, chunk.crcStart)) {
-      return { ok: false, error: 'PNG 中的 moyu-card 数据块 CRC32 校验失败，数据可能已损坏' };
+      return { ok: false, error: 'PNG 中的 ' + found.keyword + ' 数据块 CRC32 校验失败，数据可能已损坏' };
     }
     const payload = bytes.subarray(found.valueStart, chunk.dataEnd);
     const jsonBytes = decodeBase64Bytes(payload);

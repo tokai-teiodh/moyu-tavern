@@ -1,0 +1,15 @@
+{
+  "id": "retrieval-grounding",
+  "name": "本地检索 · 防漏设定",
+  "version": "1.0.0",
+  "author": "墨语（集成 MiniSearch，MIT）",
+  "description": "用开源库 MiniSearch 在本地给已绑定世界书建全文索引（中文分词+二元组），每轮按最近对话召回关键词没触发的相关条目作为参考，减少漏设定与编造；不联网、不调用模型。",
+  "category": "grounding",
+  "defaultEnabled": true,
+  "hook": "retrieval-grounding",
+  "placement": "before",
+  "order": 45,
+  "source": "https://github.com/lucaong/minisearch",
+  "tags": ["检索", "MiniSearch", "防幻觉", "本地索引", "世界书"],
+  "promptFile": ""
+}

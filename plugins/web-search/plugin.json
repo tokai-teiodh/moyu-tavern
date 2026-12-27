@@ -1,0 +1,20 @@
+{
+  "id": "web-search",
+  "name": "对话联网搜索",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "对话中遇到模型不掌握、不确定或可能过时的资料时，模型可调用 DeepSeek Search 检索并把结果带入本轮回复，减少穿帮。仅 DeepSeek 接口生效。",
+  "category": "tool",
+  "defaultEnabled": true,
+  "hook": "web-search",
+  "placement": "before",
+  "order": 38,
+  "source": "墨语内置",
+  "tags": [
+    "联网搜索",
+    "防穿帮",
+    "DeepSeek",
+    "工具调用"
+  ],
+  "promptFile": ""
+}

@@ -1,0 +1,21 @@
+{
+  "id": "continuity-summary",
+  "name": "内容摘要 · 防穿帮",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "模型在内部维护一份不显示的连贯性摘要，记清已发生事实、关系称呼、承诺、物件、悬念、时间顺序与固定设定，减少吃设定、称呼错乱、时间倒退和忘记约定。",
+  "category": "writing",
+  "defaultEnabled": true,
+  "hook": "continuity-summary",
+  "placement": "before",
+  "order": 58,
+  "source": "墨语内置",
+  "tags": [
+    "内容摘要",
+    "连贯性",
+    "防穿帮",
+    "设定一致性",
+    "提示词注入"
+  ],
+  "promptFile": "prompt.md"
+}

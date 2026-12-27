@@ -35,10 +35,46 @@ function applyThinkingParams(body, settings, forceDisabled = false) {
   body.max_tokens = Math.max(Number(body.max_tokens) || 1400, 2048);
 }
 
-async function streamChat({ settings, messages, onDelta, onReasoningDelta, temperature, maxTokens }) {
-  const endpoint = getEndpoint(settings.baseUrl);
+const WEB_SEARCH_TOOL = {
+  type: 'function',
+  function: {
+    name: 'web_search',
+    description: '检索模型不掌握、不确定或可能过时的外部资料，例如现实中的作品、人物、事件、最新信息。只在这些信息确实影响当前回复且无法从角色卡、世界书和对话中确定时调用；日常对话不要搜索。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '具体搜索词，尽量带上作品名、人名、事件名和需要的细节' },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+function headersFor(settings) {
   const headers = { 'Content-Type': 'application/json' };
   if (settings.apiKey) headers.Authorization = 'Bearer ' + settings.apiKey;
+  return headers;
+}
+
+function pushToolCall(map, part) {
+  if (!part) return;
+  const index = Number.isInteger(part.index) ? part.index : (Object.keys(map).length || 0);
+  if (!map[index]) map[index] = { index, id: '', type: 'function', function: { name: '', arguments: '' } };
+  const tc = map[index];
+  if (part.id) tc.id = part.id;
+  if (part.type) tc.type = part.type;
+  if (part.function) {
+    if (part.function.name) tc.function.name += part.function.name;
+    if (part.function.arguments) tc.function.arguments += part.function.arguments;
+  }
+}
+
+function sortedToolCalls(map) {
+  return Object.values(map || {}).sort((a, b) => a.index - b.index);
+}
+
+async function runChatRound({ settings, messages, tools, toolChoice, temperature, maxTokens, onDelta, onReasoningDelta }) {
+  const endpoint = getEndpoint(settings.baseUrl);
   const body = {
     model: settings.model,
     messages,
@@ -47,9 +83,13 @@ async function streamChat({ settings, messages, onDelta, onReasoningDelta, tempe
     stream: true,
   };
   applyThinkingParams(body, settings);
+  if (Array.isArray(tools) && tools.length) {
+    body.tools = tools;
+    body.tool_choice = toolChoice || 'auto';
+  }
   let res;
   try {
-    res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+    res = await fetch(endpoint, { method: 'POST', headers: headersFor(settings), body: JSON.stringify(body) });
   } catch (err) {
     throw new Error(readableError(err));
   }
@@ -58,20 +98,24 @@ async function streamChat({ settings, messages, onDelta, onReasoningDelta, tempe
     throw new Error('HTTP ' + res.status + '：' + text.slice(0, 500));
   }
   const contentType = res.headers.get('content-type') || '';
+  const toolMap = {};
+  let content = '';
+  let reasoning = '';
   if (contentType.includes('application/json') || !res.body) {
     const data = await res.json();
     const message = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message : {};
-    const content = message.content || '';
-    const reasoning = message.reasoning_content || message.reasoning || '';
+    content = message.content || '';
+    reasoning = message.reasoning_content || message.reasoning || '';
+    for (const tc of message.tool_calls || []) {
+      pushToolCall(toolMap, { index: tc.index, id: tc.id, type: tc.type, function: tc.function });
+    }
     if (reasoning && onReasoningDelta) onReasoningDelta(reasoning);
     if (content && onDelta) onDelta(content);
-    return { content, reasoning };
+    return { content, reasoning, toolCalls: sortedToolCalls(toolMap) };
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let full = '';
-  let reasoning = '';
   while (true) {
     const step = await reader.read();
     if (step.done) break;
@@ -88,6 +132,9 @@ async function streamChat({ settings, messages, onDelta, onReasoningDelta, tempe
         const choice = parsed.choices && parsed.choices[0];
         const deltaObj = choice && choice.delta ? choice.delta : (choice && choice.message ? choice.message : null);
         if (!deltaObj) continue;
+        if (Array.isArray(deltaObj.tool_calls)) {
+          for (const part of deltaObj.tool_calls) pushToolCall(toolMap, part);
+        }
         const rDelta = deltaObj.reasoning_content ?? deltaObj.reasoning ?? '';
         if (rDelta) {
           reasoning += rDelta;
@@ -95,7 +142,7 @@ async function streamChat({ settings, messages, onDelta, onReasoningDelta, tempe
         }
         const delta = deltaObj.content || '';
         if (delta) {
-          full += delta;
+          content += delta;
           if (onDelta) onDelta(delta);
         }
       } catch {
@@ -103,7 +150,71 @@ async function streamChat({ settings, messages, onDelta, onReasoningDelta, tempe
       }
     }
   }
-  return { content: full, reasoning };
+  return { content, reasoning, toolCalls: sortedToolCalls(toolMap) };
+}
+
+function buildSearchToolMessage(result, query) {
+  const results = (result && result.results) || [];
+  return JSON.stringify({
+    ok: Boolean(result && result.ok),
+    query,
+    ...(result && !result.ok ? { error: result.error || '搜索失败' } : {}),
+    results: results.slice(0, 5).map((r) => ({
+      title: r.title || '',
+      url: r.url || '',
+      snippet: String(r.snippet || r.summary || r.content || '').slice(0, 500),
+    })),
+  });
+}
+
+async function streamChat({ settings, messages, onDelta, onReasoningDelta, onSearch, webSearch = false, temperature, maxTokens }) {
+  const useTools = Boolean(webSearch && isDeepSeekSettings(settings) && settings.apiKey);
+  if (!useTools) {
+    const result = await runChatRound({ settings, messages, temperature, maxTokens, onDelta, onReasoningDelta });
+    return { content: result.content, reasoning: result.reasoning };
+  }
+  const { deepseekSearch } = require('./deepseek.cjs');
+  let conversation = (Array.isArray(messages) ? messages : []).map((m) => ({ ...m }));
+  let allContent = '';
+  let allReasoning = '';
+  const searches = [];
+  const MAX_TOOL_ROUNDS = 3;
+  for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+    const toolChoice = round >= MAX_TOOL_ROUNDS ? 'none' : 'auto';
+    const result = await runChatRound({
+      settings, messages: conversation, tools: [WEB_SEARCH_TOOL], toolChoice, temperature, maxTokens, onDelta, onReasoningDelta,
+    });
+    allContent += result.content || '';
+    allReasoning += result.reasoning || '';
+    if (!result.toolCalls.length || toolChoice === 'none') break;
+    const toolCalls = result.toolCalls.map((tc, i) => ({
+      id: tc.id || ('call_' + round + '_' + i),
+      type: 'function',
+      function: { name: tc.function.name, arguments: tc.function.arguments || '{}' },
+    }));
+    const assistantMessage = { role: 'assistant', content: result.content || '', tool_calls: toolCalls };
+    if (result.reasoning) assistantMessage.reasoning_content = result.reasoning;
+    conversation = [...conversation, assistantMessage];
+    for (const tc of toolCalls) {
+      let query = '';
+      try { query = String((JSON.parse(tc.function.arguments || '{}') || {}).query || '').trim(); } catch { query = ''; }
+      let toolPayload = '';
+      let info = { query, ok: false, count: 0 };
+      if (tc.function.name === 'web_search' && query) {
+        const searchBaseUrl = settings.searchBaseUrl || 'https://api.deepseek.com';
+        const found = await deepseekSearch({ apiKey: settings.apiKey, baseUrl: searchBaseUrl, query, count: 5 });
+        toolPayload = buildSearchToolMessage(found, query);
+        info = { query, ok: Boolean(found && found.ok), count: (found && found.results && found.results.length) || 0, ...(found && !found.ok ? { error: found.error || '搜索失败' } : {}) };
+      } else {
+        toolPayload = JSON.stringify({ ok: false, error: tc.function.name === 'web_search' ? '搜索词为空。' : '不支持的检索调用。' });
+        info = { query, ok: false, count: 0, error: tc.function.name === 'web_search' ? '搜索词为空。' : '不支持的检索调用。' };
+      }
+      searches.push(info);
+      if (onSearch) onSearch(info);
+      conversation.push({ role: 'tool', tool_call_id: tc.id, content: toolPayload });
+    }
+  }
+  return { content: allContent, reasoning: allReasoning, searches };
 }
 
 async function completeChat({ settings, messages, temperature, maxTokens }) {

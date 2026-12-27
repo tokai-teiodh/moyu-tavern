@@ -216,6 +216,7 @@ export async function completeChat(payload) {
       let full = '';
       let reasoning = '';
       let error = '';
+      const searches = [];
       while (true) {
         const step = await reader.read();
         if (step.done) break;
@@ -230,6 +231,10 @@ export async function completeChat(payload) {
           let event;
           try { event = JSON.parse(text); } catch { continue; }
           if (event.error) error = event.error;
+          if (event.search) {
+            searches.push(event.search);
+            if (payload.streamId) emitChunk({ streamId: payload.streamId, search: event.search });
+          }
           if (event.reasoning) {
             reasoning += event.reasoning;
             if (payload.streamId) emitChunk({ streamId: payload.streamId, reasoning: event.reasoning });
@@ -244,7 +249,7 @@ export async function completeChat(payload) {
       }
       if (error) return { ok: false, error };
       if (payload.streamId) emitChunk({ streamId: payload.streamId, delta: '' });
-      return { ok: true, content: full, reasoning };
+      return { ok: true, content: full, reasoning, searches };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }

@@ -17,11 +17,12 @@ const REFERENCES = [
 ];
 
 const SECTIONS = [
-  { id: 'model', label: '模型与思考', desc: 'API 连接、采样与思维链', icon: Cpu },
+  { id: 'model', label: '模型与思考', desc: 'API 与思维链', icon: Cpu },
   { id: 'appearance', label: '外观', desc: '对话背景与预览', icon: Palette },
-  { id: 'search', label: '联网搜索', desc: 'AI 创建角色卡的检索来源', icon: Search },
-  { id: 'data', label: '数据与备份', desc: '本地数据文件与恢复', icon: Database },
-  { id: 'plugins', label: '插件', desc: '提示词规则与界面插件', icon: Puzzle },
+  { id: 'search', label: '联网搜索', desc: '角色卡联网检索', icon: Search },
+  { id: 'data', label: '数据与备份', desc: '本地数据与恢复', icon: Database },
+  { id: 'plugins', label: '插件', desc: '规则与界面插件', icon: Puzzle },
+  { id: 'tips', label: '操作提示', desc: '用法与注意事项', icon: Info },
 ];
 
 export default function SettingsView({ settings, plugins = [], section = 'model', onSection, onChange, onTestSearch, dataPath, onExportBackup, onImportBackup, onResetDemo, onToast }) {
@@ -69,6 +70,8 @@ export default function SettingsView({ settings, plugins = [], section = 'model'
     if (id === 'search') return <span className={'status-pill ' + (settings.searchProvider !== 'bing' && settings.apiKey ? 'is-on' : '')}>{settings.searchProvider === 'bing' ? 'Bing' : settings.apiKey ? 'DeepSeek' : '待填 Key'}</span>;
     if (id === 'plugins') return <span className="status-pill">{plugins.filter(isPluginOn).length}/{plugins.length}</span>;
     if (id === 'appearance') return <span className={'status-pill ' + (settings.chatBackground ? 'is-on' : '')}>{settings.chatBackground ? '已设置' : '默认'}</span>;
+    if (id === 'data') return <span className="status-pill">本机</span>;
+    if (id === 'tips') return <span className="status-pill">说明</span>;
     return null;
   };
 
@@ -76,11 +79,8 @@ export default function SettingsView({ settings, plugins = [], section = 'model'
     <section className="view settings-view">
       <div className="view-head">
         <div className="view-head-text">
-          <div className="eyebrow">PREFERENCES</div>
           <h1>设置</h1>
-          <p>演示模式开箱即用；填入一个 DeepSeek API Key 即可同时启用对话（默认 deepseek-flash）与 Search API 联网检索。改动会即时写入本机。</p>
         </div>
-        <div className="settings-save-note"><ShieldCheck size={15} /> 所有内容仅存本机</div>
       </div>
 
       <div className="settings-shell">
@@ -98,7 +98,7 @@ export default function SettingsView({ settings, plugins = [], section = 'model'
           <div className="settings-nav-note"><ShieldCheck size={14} /><span>API Key 只写本机数据文件，不进角色卡与聊天导出。</span></div>
         </aside>
 
-        <div className="settings-detail">
+        <div className="settings-detail" key={active}>
           {active === 'model' ? (
             <>
               <div className="settings-section-head">
@@ -173,17 +173,25 @@ export default function SettingsView({ settings, plugins = [], section = 'model'
 
               <div className="settings-section-head settings-subhead">
                 <div className="settings-icon"><Brain size={18} /></div>
-                <div><h2>思考与思维链</h2><p>决定模型是否思考并返回思维链；思考强度在右侧面板条调节。</p></div>
-                <span className={'status-pill ' + (settings.outputReasoning ? 'is-on' : '')}>{settings.outputReasoning ? '已开启' : '未开启'}</span>
+                <div><h2>思考与思维链</h2><p>模型是否思考、界面是否显示思维链分开设置；思考强度在右侧面板条调节。</p></div>
+                <span className={'status-pill ' + (settings.outputReasoning ? 'is-on' : '')}>{settings.outputReasoning ? '思考已开启' : '思考已关闭'}</span>
               </div>
               <div className="settings-card">
                 <div className="settings-card-body">
                   <div className="setting-toggle-row">
                     <div>
-                      <strong>输出思维链</strong>
-                      <p>开启后按右侧面板的强度请求思考，回复上方会出现可展开的「思考过程」。关闭时仅对 DeepSeek 显式发送 thinking: disabled；其它 OpenAI 兼容接口不发送这些字段。</p>
+                      <strong>让模型思考</strong>
+                      <p>开启后按右侧面板的强度请求思考；关闭时对 DeepSeek 显式发送 thinking: disabled，其它 OpenAI 兼容接口不发送这些字段。</p>
                     </div>
-                    <Switch checked={Boolean(settings.outputReasoning)} onChange={(next) => set({ outputReasoning: next })} label="输出思维链" />
+                    <Switch checked={Boolean(settings.outputReasoning)} onChange={(next) => set({ outputReasoning: next })} label="让模型思考" />
+                  </div>
+                  <div className="settings-rule" />
+                  <div className="setting-toggle-row">
+                    <div>
+                      <strong>显示思维链</strong>
+                      <p>默认关闭：模型仍然可以思考，但回复上方不出现「思考过程」。需要看推理过程时再单独打开，不会改变模型思考设定。</p>
+                    </div>
+                    <Switch checked={Boolean(settings.showReasoning)} onChange={(next) => set({ showReasoning: next })} label="显示思维链" />
                   </div>
                 </div>
               </div>
@@ -222,8 +230,19 @@ export default function SettingsView({ settings, plugins = [], section = 'model'
               </div>
               <div className="settings-card">
                 <div className="settings-card-body">
+                  <div className="setting-toggle-row">
+                    <div>
+                      <strong>界面动画</strong>
+                      <p>页面切换、卡片浮现和启动动画。关闭后直接切换，不播放过渡。</p>
+                    </div>
+                    <Switch checked={settings.animations !== false} onChange={(next) => set({ animations: next })} label="界面动画" />
+                  </div>
+                </div>
+              </div>
+              <div className="settings-card">
+                <div className="settings-card-body">
                   <div className="insp-section-title"><span>界面折叠</span></div>
-                  <p className="field-hint">左侧边栏点顶部按钮收起，收起后变成图标导航条；对话右侧信息面板可用聊天标题栏的按钮收起，收起后右边留一枚「信息」窄条。</p>
+                  <p className="field-hint">左侧边栏可以点顶部按钮整理，也可以直接点侧边栏与主区域的边界收起或展开；对话右侧信息面板用聊天标题栏的按钮收起，收起后右边留一枚「信息」窄条。</p>
                 </div>
               </div>
             </>
@@ -233,7 +252,7 @@ export default function SettingsView({ settings, plugins = [], section = 'model'
             <>
               <div className="settings-section-head">
                 <div className="settings-icon"><Search size={18} /></div>
-                <div><h2>联网搜索</h2><p>AI 创建角色卡时先查公开资料。DeepSeek Search API 与模型连接里的 API Key 共用，不必再填一次。</p></div>
+                <div><h2>联网搜索</h2><p>AI 创建角色卡时先查公开资料；对话中遇到不掌握的内容时，模型也会按需检索。DeepSeek Search API 与模型连接里的 API Key 共用，不必再填一次。</p></div>
                 <span className={'status-pill ' + (settings.searchProvider !== 'bing' && settings.apiKey ? 'is-on' : '')}>{settings.searchProvider === 'bing' ? 'Bing 网页' : settings.apiKey ? 'DeepSeek Search' : '待填 Key'}</span>
               </div>
               <div className="settings-card">
@@ -368,14 +387,42 @@ export default function SettingsView({ settings, plugins = [], section = 'model'
                             ) : p.hook === 'state-ledger' ? (
                               <div className="plugin-hook-note">由程序代码执行：模型只提交变动指令，程序校验上下限并计算最终数值，再把权威状态写回上下文。</div>
                             ) : p.hook === 'stat-radar' ? (
-                              <div className="plugin-hook-note">由界面组件执行：在爱如往昔的角色面板中按当前实例数值绘制六维雷达图，关闭后自动隐藏。</div>
+                              <div className="plugin-hook-note">官方数值插件：读取角色卡隐藏数值与当前实例数值，绘制六维雷达与横向状态条；关闭后不显示，也不向提示词注入数值。</div>
                             ) : null}
                           </div>
                         );
                       })}
                     </div>
                   )}
-                  <p className="field-hint">「语言规范」「数值账本」与「六维雷达」默认开启；「破甲」默认关闭。每轮组装提示词时会按当前开关读取 plugins/ 目录下的插件正文。</p>
+                  <p className="field-hint">「语言规范」「数值账本」「六维雷达」「本地检索」「对话联网搜索」「时间系统」「时间线系统」「内容摘要」「玩家手记」默认开启；「破甲」默认关闭。每轮组装提示词时会按当前开关读取 plugins/ 目录下的插件正文。</p>
+                </div>
+              </div>
+            </>
+          ) : null}
+          {active === 'tips' ? (
+            <>
+              <div className="settings-section-head">
+                <div className="settings-icon"><Info size={18} /></div>
+                <div><h2>操作提示</h2><p>常用操作和容易踩到的注意事项。</p></div>
+              </div>
+              <div className="settings-card">
+                <div className="settings-card-body">
+                  <div className="tips-list">
+                    <div className="tip-row"><strong>角色与对话</strong><p>一张角色卡可以创建多个实例，每个实例有自己的时间线和数值。删除角色卡时，实例和对话会一起移除。</p></div>
+                    <div className="tip-row"><strong>世界书</strong><p>大世界书可以下设小世界书。绑定大世界书会包含全部小世界书；单独绑定小世界书时只生效那一本。删除大世界书会连同小世界书一起删除。</p></div>
+                    <div className="tip-row"><strong>触发测试</strong><p>世界书的触发测试在本机计算，不调用模型。大世界书的测试会一起检查小世界书的条目。</p></div>
+                    <div className="tip-row"><strong>思考与思维链</strong><p>「让模型思考」默认开启，「显示思维链」默认关闭。关闭显示不会停止模型思考，下次打开仍能看到之后返回的思考内容。</p></div>
+                    <div className="tip-row"><strong>头像、封面和背景</strong><p>只保存在本机数据文件。头像保留 PNG 透明通道；封面和对话背景会压缩为 JPEG。设置页可以调整对话背景的遮罩浓度。</p></div>
+                    <div className="tip-row"><strong>保存与备份</strong><p>设置和编辑会自动写入本地数据文件，关闭或刷新前会补交尚未落盘的修改。数据文件损坏时会先备份为 <code>.corrupt-时间戳.json</code> 再报错。恢复演示数据会重置角色、世界书、实例和对话，保留 API 设置与插件。</p></div>
+                    <div className="tip-row"><strong>导出</strong><p>角色卡可以导出为图片 PNG 或 JSON；世界书导出 SillyTavern 兼容 JSON；对话导出 Markdown。</p></div>
+                    <div className="tip-row"><strong>快捷键</strong><p><kbd>Alt</kbd>+<kbd>N</kbd> 新对话；<kbd>Ctrl</kbd>+<kbd>K</kbd> 搜索角色卡；<kbd>Ctrl</kbd>+<kbd>B</kbd> 侧边栏；<kbd>Ctrl</kbd>+<kbd>J</kbd> 右侧信息面板；<kbd>Ctrl</kbd>+<kbd>,</kbd> 打开设置。输入文字时 <kbd>Alt</kbd>+<kbd>N</kbd> 不触发。</p></div>
+                    <div className="tip-row"><strong>界面折叠</strong><p>左侧边栏可以点顶部按钮，或直接点侧边栏与主区域的边界收起、展开；右侧信息面板由聊天标题栏切换；世界书书架也可以收起。</p></div>
+                    <div className="tip-row"><strong>视窗与滚动</strong><p>页面变短时滚动条不会挤动卡片宽度；世界书面板随页面滚动，不再嵌套两层滚动。</p></div>
+                    <div className="tip-row"><strong>左侧分组</strong><p>对话悬停后可置顶、分组或归档。归档的对话收在列表底部，点开「归档」才显示，取消归档后回到原分组。</p></div>
+                    <div className="tip-row"><strong>右侧「剧情」页</strong><p>「剧情时间」与「时间线」由模型在回复末尾的隐藏块自动更新，玩家只看不填；「玩家笔记」由玩家自己记。三项分别由时间系统、时间线系统、玩家手记插件控制，可在设置 → 插件关闭。</p></div>
+                    <div className="tip-row"><strong>角色隐藏数值</strong><p>数值定义存在角色卡里，可在角色卡编辑器「隐藏数值」页增删（六维雷达或横向条）；实例只保存自己的当前值。关闭「角色数值 · 六维雷达」插件后，右侧不显示雷达、状态条与数值编辑。</p></div>
+                    <div className="tip-row"><strong>数值界面</strong><p>没有程序数值账本的角色卡，右侧「数值」页会写明「本对话没有数值需要」，不会留白。</p></div>
+                  </div>
                 </div>
               </div>
             </>

@@ -1,7 +1,15 @@
 // 墨语 · 内置示例内容。角色卡字段遵循 Character Card V2，世界书字段兼容 SillyTavern World Info。
+import { AIRU_STATS, WENDAO_STATS } from './cardStats.mjs';
+import { TERESEN_EXTRA_ENTRIES } from './teresenExtra.mjs';
+import { WUWANGWO_CARD, WUWANGWO_WORLDBOOK } from './wuwangwo.mjs';
+import { VIRGO_CAST_CARDS } from './virgoCast.mjs';
+import { VIRGO_WORLDBOOK } from './virgoWorldbook.mjs';
+import { TEIO_CARD, TEIO_WORLDBOOK } from './teio.mjs';
+import { AIRU_EXTRA_ENTRIES, AIRU_EXTRA_GREETINGS, AIRU_SYSTEM_ADDENDUM, AIRU_DESC_ADDENDUM } from './airuExtra.mjs';
 export const AIRU_ID = 'card_airu';
 export const WENDAO_ID = 'card_wendao';
 export const WB_AIRU_ID = 'wb_airu';
+export const WB_AIRU_PERSONAL_ID = 'wb_airu_personal';
 export const WB_WENDAO_ID = 'wb_wendao';
 
 const AIRU_SYSTEM = [
@@ -49,6 +57,7 @@ const AIRU_SYSTEM = [
   '- 好感度阶段：0~20 疏离 / 21~40 安静 / 41~60 依附 / 61~80 信任 / 81~100 亲密。',
   '',
   '保持克制、具体、有物理细节的写作。不要总结，不要替训练员做决定，不要跳出角色。',
+  AIRU_SYSTEM_ADDENDUM,
 ].join('\n');
 
 const AIRU_FIRST = [
@@ -176,18 +185,19 @@ export const SEED_CARDS = [
   {
     id: AIRU_ID,
     name: '爱如往昔',
+    category: '赛马娘',
     subtitle: 'スティルインラブ · Still in Love',
     source: '《赛马娘 Pretty Derby》',
     glyph: '往',
     theme: { accent: '#b5424c', from: '#3a1b23', to: '#7c2c36', ink: '#fff6ee' },
-    tags: ['赛马娘', '特雷森学园', '三冠牝马', '表里人格', '参考卡'],
+    tags: ['赛马娘', '特雷森学园', '三冠牝马', '表里人格', '甜点', '独占', '参考卡'],
     description: [
       '爱如往昔，《赛马娘 Pretty Derby》角色，特雷森学园学生。原型为 2003 年日本三冠牝马，马名意为「时至今日，依然爱你」。',
       '',
       '**【外貌】** 身高 153cm，浅栗色长发，刘海挑染，脑后分束以红色丝带扎起。佩戴带浅蓝色耳罩的白色头纱，头纱与发顶饰有红色丝带，右鬓以「三星发饰」固定。眼睛高光极淡，垂眼，表情温和却带着某种说不清的「空」。存在感极低——低到站在房间里会被忘记，低到别人一转头就「咦，你刚才在吗」。',
       '',
       '**【核心矛盾】** 她想被看见，又怕被看见。平时把自己压到几乎不存在，是怕一旦露出来就会吓跑所有人。可一旦有人真的看见了那个「狰狞的」她、并且没有逃开——她就会把那个人当成全世界唯一的锚点。',
-    ].join('\n'),
+    ].join('\n') + AIRU_DESC_ADDENDUM,
     personality: '理性的壳，本能的火。平日里说话轻声细语，谨慎而克制，乍看只是个爱吃甜点、安静到近乎透明的赛马娘；只要被投入与强者的对决，里层的「她」就会浮上来——双眼失去高光，嘴角咧开，以品尝对手的挣扎与败北为乐。她清楚这种冲动「不体面」，所以日常用理性拼命压住。',
     scenario: '傍晚的训练员办公室，日光灯还没开，窗外是橙红色的余烬。咖啡的苦味混着很淡的、像刚摘下来的红色果实一样的甜气。咖啡杯壁是烫的，她捧住的时候手指会缩一下，然后抱紧。',
     userName: '训练员',
@@ -198,9 +208,11 @@ export const SEED_CARDS = [
     postHistory: '记住：你一直在「压」。最生动的地方不在狰狞的那一刻，而在压制的过程——嘴上一句「没什么」，手指在底下快把头纱边绞烂了。不要写总结，不要替训练员做决定。',
     alternateGreetings: [
       '**【夜晚 · 走廊转角】**\n\n「……训练员先生。」\n\n月光从身后的窗户铺过来，她站在光与暗的交界上，头纱的白色边缘被照亮了一条细线。「那个……今天的方糖，还没给我。」声音和平常一样软。但她没有移开视线。\n\n*不是方糖的事。你知道的吧。*',
+      ...AIRU_EXTRA_GREETINGS,
     ],
     creator: '本地参考资料整理',
     cardVersion: '1.0',
+    stats: AIRU_STATS,
     worldbookIds: [WB_AIRU_ID],
     createdAt: '2026-12-20T16:00:00.000Z',
     updatedAt: '2026-12-20T16:00:00.000Z',
@@ -208,6 +220,7 @@ export const SEED_CARDS = [
   {
     id: WENDAO_ID,
     name: '问道长生',
+    category: '问道长生',
     subtitle: '天道系统 · 九州修真录',
     source: '原创修仙文字游戏',
     glyph: '道',
@@ -231,22 +244,38 @@ export const SEED_CARDS = [
     alternateGreetings: [],
     creator: '本地参考资料整理',
     cardVersion: '1.0',
+    stats: WENDAO_STATS,
     worldbookIds: [WB_WENDAO_ID],
     createdAt: '2026-12-20T16:00:00.000Z',
     updatedAt: '2026-12-20T16:00:00.000Z',
   },
+  WUWANGWO_CARD,
+  ...VIRGO_CAST_CARDS,
+  TEIO_CARD,
 ];
 
 export const SEED_WORLDBOOKS = [
   {
     id: WB_AIRU_ID,
-    name: '特雷森学园 · 爱如往昔',
-    description: '与爱如往昔相关的角色私设、物件与隐藏机制。关键词触发，常驻条目每轮注入。',
-    embeddedFor: AIRU_ID,
+    name: '特雷森学院',
+    description: '特雷森学园与赛马娘世界观：学园、训练、比赛与日常场景。',
+    embeddedFor: null,
     createdAt: '2026-12-20T16:00:00.000Z',
     updatedAt: '2026-12-20T16:00:00.000Z',
     entries: [
       { id: 'airu_e0', comment: '特雷森学园与赛马娘', keys: [], secondaryKeys: [], content: '故事发生在特雷森学园。这里是赛马娘们学习、训练、奔跑的地方。训练员负责制定计划、陪伴训练，并在比赛中站在场边。学园里有模拟赛、训练场、办公室、走廊与满月下的宿舍区。', constant: true, enabled: true, order: 10, position: 'before', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
+      ...TERESEN_EXTRA_ENTRIES,
+    ],
+  },
+  {
+    id: WB_AIRU_PERSONAL_ID,
+    name: '爱如往昔',
+    description: '爱如往昔的角色私设、物件与隐藏机制。关键词触发，常驻条目每轮注入。',
+    embeddedFor: AIRU_ID,
+    parentId: WB_AIRU_ID,
+    createdAt: '2026-12-20T16:00:00.000Z',
+    updatedAt: '2026-12-20T16:00:00.000Z',
+    entries: [
       { id: 'airu_e1', comment: '头纱与红丝带', keys: ['头纱', '丝带', '耳罩', '发饰'], secondaryKeys: [], content: '她佩戴带浅蓝色耳罩的白色头纱，头纱与发顶饰有红色丝带，右鬓以「三星发饰」固定。紧张时，她的手会先于意识摸上丝带；红色丝带绕在指节上的圈数和她忍耐的程度成正比。绕到第三圈还没松开，就快到头了。', constant: false, enabled: true, order: 20, position: 'before', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
       { id: 'airu_e2', comment: '方糖协议', keys: ['方糖', '咖啡', '甜点', '苦', '糖'], secondaryKeys: [], content: '咖啡不加糖，方糖单独吃——先含在嘴里，再喝咖啡。方糖协议：她压不住冲动时会发来只有一个句号的消息；训练员带着一杯咖啡和两块方糖出现，把方糖推过去，说「吃完再说」。训练员主动给方糖，压制值回升；忘记给，或者给了别人，压制值继续掉。', constant: false, enabled: true, order: 30, position: 'before', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
       { id: 'airu_e3', comment: '红色果酱与纺锤蕾丝', keys: ['果酱', '蕾丝', '瓶', '杯垫', '甜'], secondaryKeys: [], content: '她私下会做红色果酱，罐口盖一小片纺锤蕾丝，边角绣一个极小的「L」，标记「这是给训练员先生的」。训练员办公室柜子里有一盒纺锤蕾丝边的杯垫，是她放的。每次方糖协议之后，她第二天都会装作什么都没发生，但办公桌上会多出一小罐红色果酱。', constant: false, enabled: true, order: 40, position: 'before', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
@@ -254,6 +283,7 @@ export const SEED_WORLDBOOKS = [
       { id: 'airu_e5', comment: '目光雷达', keys: ['别人', '后辈', '指导', '夸奖', '关注', '目光', '另一个', '别的'], secondaryKeys: [], content: '训练员对其他人表现出的任何关注——指导、夸奖、笑——都会让独占度上升。每上升一档，她的句子平均长度缩短。她表面说「嗯，挺好的呀」，手指却在袖口里把蕾丝边绞出褶子。她最常用的台词是：「呵呵……我一直就在训练员的身边哟。」说「一直」时，尾音会微微拖长半拍。', constant: false, enabled: true, order: 60, position: 'before', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
       { id: 'airu_e6', comment: '三冠牝马与奔跑', keys: ['三冠', '牝马', '比赛', '奔跑', '终点', '强敌', '跑', '赢'], secondaryKeys: [], content: '原型为 2003 年日本三冠牝马。小时候因为太强，其他孩子不敢和她比，她被叫作「怪物」，从此学会把自己缩到最小。她不为自己奔跑——她为「爱上她奔跑的人」而跑。里人格浮上来时，声音反而比平时更低、更平，没有嘶吼，只是一句陈述：「更多……让我品尝更多。」', constant: false, enabled: true, order: 70, position: 'before', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
       { id: 'airu_e7', comment: '训练员办公室', keys: ['办公室', '傍晚', '走廊', '训练员室', '沙发'], secondaryKeys: [], content: '傍晚的训练员办公室，日光灯还没开，窗外是橙红色的余烬。沙发靠边的位置只占一个角，咖啡杯壁是烫的。夜晚的走廊有月光从窗户打进来，她会绕开有窗的路线。', constant: false, enabled: true, order: 80, position: 'after', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
+      ...AIRU_EXTRA_ENTRIES,
     ],
   },
   {
@@ -273,6 +303,9 @@ export const SEED_WORLDBOOKS = [
       { id: 'wd_e6', comment: '灵气潮汐与主线', keys: ['灵气潮汐', '千年', '域外天魔', '主线', '升仙大会', '秘境'], secondaryKeys: [], content: '千年一度的灵气潮汐将至：灵气暴涨、灵脉喷涌、秘境现世，域外天魔觊觎，修真界将有洗牌。升仙大会五年一度，炼气期可参加；宗门大比十年一度；猎魔大会二十年一度。创角后，天道系统为玩家安排一条可推进的道途主线。', constant: false, enabled: true, order: 70, position: 'before', depth: 4, probability: 100, caseSensitive: false, selectiveLogic: 'and_any', useRegex: false },
     ],
   },
+  VIRGO_WORLDBOOK,
+  WUWANGWO_WORLDBOOK,
+  TEIO_WORLDBOOK,
 ];
 
 export function createInitialWendaoState() {
@@ -308,7 +341,8 @@ export const DEFAULT_SETTINGS = {
   temperature: 0.9,
   maxTokens: 1400,
   contextBudget: 1600,
-  outputReasoning: false,
+  outputReasoning: true,
+  showReasoning: false,
   thinkingEffort: 'medium',
   searchProvider: 'deepseek',
   searchBaseUrl: 'https://api.deepseek.com',
@@ -317,12 +351,15 @@ export const DEFAULT_SETTINGS = {
   pluginEnabled: {},
   chatBackground: '',
   chatBackgroundDim: 42,
+  virgoCast: true,
+  cardCategories: true,
+  virgoWorldbook: true,
 };
 
 export function buildInitialState() {
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
-  const cards = SEED_CARDS.map((card) => ({ ...card, theme: { ...card.theme }, tags: [...card.tags], worldbookIds: [...card.worldbookIds], alternateGreetings: [...card.alternateGreetings] }));
+  const cards = SEED_CARDS.map((card) => ({ ...card, theme: { ...card.theme }, tags: [...card.tags], stats: (card.stats || []).map((d) => ({ ...d })), worldbookIds: [...card.worldbookIds], alternateGreetings: [...card.alternateGreetings] }));
   const worldbooks = SEED_WORLDBOOKS.map((book) => ({ ...book, entries: book.entries.map((entry) => ({ ...entry, keys: [...entry.keys], secondaryKeys: [...entry.secondaryKeys] })) }));
 
   const instances = [

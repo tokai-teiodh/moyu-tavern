@@ -1,0 +1,15 @@
+{
+  "id": "note-book",
+  "name": "笔记 · 玩家手记",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "每位玩家自己的小笔记：在右侧「记录」页记下剧情要点、约定和线索，启用的对话会把这些笔记注入提示词供模型参考。",
+  "category": "utility",
+  "defaultEnabled": true,
+  "hook": "note-book",
+  "placement": "before",
+  "order": 60,
+  "source": "墨语内置",
+  "tags": ["笔记", "手记", "记忆辅助", "提示词注入"],
+  "promptFile": "prompt.md"
+}

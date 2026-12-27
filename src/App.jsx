@@ -11,6 +11,7 @@ import CreatorModal from './components/CreatorModal.jsx';
 import WorldbookView from './components/WorldbookView.jsx';
 import SettingsView from './components/SettingsView.jsx';
 import { InstanceModal, NewChatModal } from './components/QuickModals.jsx';
+import GroupChatModal from './components/GroupChatModal.jsx';
 import { ConfirmModal, Toast } from './components/ui.jsx';
 import { loadData, saveData, getDataPath, exportFile, importFile, openExternal, onChatChunk, searchDeepSeek, completeChat } from './lib/bridge.js';
 import { normalizeState } from './lib/store.js';
@@ -18,10 +19,14 @@ import { buildInitialState } from '../shared/seed.mjs';
 import { buildPrompt } from './lib/promptBuilder.js';
 import { generateDemoReply } from './lib/demoEngine.js';
 import { loadPlugins, pluginDefaultMap } from './lib/pluginLoader.js';
-import { activePluginsForCard } from './lib/pluginCore.js';
+import { activePluginsForCard, activePluginsForCards } from './lib/pluginCore.js';
 import { applyStateOps, createInitialGameState, extractStatePatch, isStateCard, makeDemoStateOps } from './lib/gameState.js';
-import { normalizeInstanceStats } from './lib/instanceStats.js';
-import { compressionMessages, getCompressionSlice, localSummary } from './lib/contextCompress.js';
+import { applyStatsToText, effectiveStatsFromGameState, normalizeInstanceStats } from './lib/instanceStats.js';
+import { applyStoryPatch, extractStoryPatch } from './lib/storyState.js';
+import { toggleWorldbookSelection } from './lib/worldbook.js';
+import { compressionMessages, getCompressionSlice, localSummary, repairSummaryAfterDelete } from './lib/contextCompress.js';
+import { applyGroupStatsToText, buildGroupOpening, cardsInOrder, getChatOwnerIds, getGroupMembers, groupMemberInstanceId, isGroupChat, makeGroupMemberInstance, makeGroupTitle, uniqueIds } from './lib/groupChat.js';
+import { filterContentToSpeakers, getDirectorPlugin, routeGroupSpeakers } from './lib/groupDirector.js';
 import { normalizeWorldbook, newBlankCard, newBlankWorldbook, importCardJson, importWorldbookJson, toCardV2, toWorldbookST, toChatMarkdown, toBackup } from './lib/cardCodec.js';
 import { uid, truncate, stripMarkdown } from './lib/utils.js';
 import { PanelLeftOpen, PanelRightOpen } from 'lucide-react';
@@ -33,6 +38,55 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function safeFileName(name) {
   return String(name || 'export').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || 'export';
+}
+
+
+// 重新生成前把状态、剧情时钟与时间线恢复到旧消息生成之前。
+function restoreFromRollback(chat, rollback) {
+  if (!rollback) return chat;
+  const copy = (value) => JSON.parse(JSON.stringify(value));
+  const next = { ...chat };
+  next.gameState = rollback.gameState ? copy(rollback.gameState) : null;
+  if (rollback.memberGameStates) next.memberGameStates = copy(rollback.memberGameStates);
+  if (rollback.storyTime) next.storyTime = copy(rollback.storyTime);
+  if (Array.isArray(rollback.timeline)) next.timeline = copy(rollback.timeline);
+  return next;
+}
+
+// 群聊开场白按当前成员与实例数值重建（只在已有群聊开场消息时替换）。
+function rebuildGroupOpening(chat, cards, instances) {
+  if ((chat.messages || []).some((m) => m.role === 'assistant' && m.meta && m.meta.opening && m.meta.group && m.meta.openingSource === 'model')) return null;
+  const members = getGroupMembers(cards, instances, chat);
+  if (members.length < 2) return null;
+  const text = buildGroupOpening(members, (m) => normalizeInstanceStats(m.card, m.instance && m.instance.stats));
+  if (!text) return null;
+  let changed = false;
+  const messages = (chat.messages || []).map((m) => {
+    if (m.role === 'assistant' && m.meta && m.meta.opening && m.meta.group) {
+      changed = true;
+      return { ...m, content: text };
+    }
+    return m;
+  });
+  return changed ? messages : null;
+}
+
+// 被移出群聊或删除的角色只留轻量快照，旧消息里的【角色名】仍能认出原发言者。
+function formerMemberSnapshot(card) {
+  const fallbackTheme = { accent: '#a63b45', from: '#3a1b23', to: '#7c2c36', ink: '#fff6ee' };
+  return {
+    id: card.id,
+    name: String(card.name || '已移除角色'),
+    glyph: card.glyph || String(card.name || '').slice(0, 1),
+    theme: card.theme && typeof card.theme === 'object' ? { ...fallbackTheme, ...card.theme } : fallbackTheme,
+  };
+}
+
+function mergeFormerMembers(existing, cards) {
+  const map = new Map();
+  for (const item of existing || []) if (item && item.id) map.set(item.id, item);
+  for (const card of cards || []) if (card && card.id) map.set(card.id, formerMemberSnapshot(card));
+  return [...map.values()];
 }
 
 function patchChat(state, chatId, updater) {
@@ -48,25 +102,73 @@ function patchChat(state, chatId, updater) {
 }
 
 
-// 数值账本：模型只提交变动；程序在这里校验、合计并写回权威状态。
+// 数值账本：模型只提交变动；程序在这里校验、合计并写回权威状态。群聊按成员卡分别持有状态。
 function finalizeTurnState(state, { chatId, messageId, rawContent, userText, demo = false }) {
   const chat = state && state.chats ? state.chats.find((c) => c.id === chatId) : null;
-  const card = chat && state.cards ? state.cards.find((c) => c.id === chat.cardId) : null;
-  if (!chat || !card) return { state, content: rawContent };
-  const active = activePluginsForCard(state.plugins || [], state.settings?.pluginEnabled || {}, card.id);
+  if (!chat) return { state, content: rawContent };
+  const cards = state.cards || [];
+  const instances = state.instances || [];
+  const group = isGroupChat(chat);
+  const groupMembers = group ? getGroupMembers(cards, instances, chat) : [];
+  const card = group ? (cards.find((c) => c.id === chat.cardId) || (groupMembers[0] && groupMembers[0].card)) : cards.find((c) => c.id === chat.cardId);
+  if (!card) return { state, content: rawContent };
+  const ownerIds = group ? groupMembers.map((m) => m.card.id) : [card.id];
+  const active = group
+    ? activePluginsForCards(state.plugins || [], state.settings?.pluginEnabled || {}, ownerIds)
+    : activePluginsForCard(state.plugins || [], state.settings?.pluginEnabled || {}, card.id);
   const ledgerOn = active.some((p) => p.hook === 'state-ledger');
-  const instance = (state.instances || []).find((i) => i.id === chat.instanceId) || (state.instances || []).find((i) => i.cardId === card.id) || null;
-  const base = chat.gameState || createInitialGameState(card, instance);
-  if (!ledgerOn || !base) return { state, content: rawContent };
-  const extracted = extractStatePatch(rawContent);
-  const ops = demo ? [...extracted.ops, ...makeDemoStateOps(userText || '')] : extracted.ops;
-  const result = applyStateOps(base, ops);
-  const nextGame = { ...result.state, turn: (Number(base.turn) || 0) + 1, updatedAt: new Date().toISOString() };
-  const next = patchMessage(state, chatId, messageId, (m) => ({
-    content: extracted.content,
-    meta: { ...(m.meta || {}), stateApplied: { ops: result.applied, rejected: result.rejected, parseErrors: extracted.errors } },
-  }));
-  return { state: patchChat(next, chatId, (c) => ({ ...c, gameState: nextGame })), content: extracted.content };
+  const storyOn = active.some((p) => p.hook === 'time-system' || p.hook === 'timeline-system');
+  const snapshot = (value) => (value == null ? null : JSON.parse(JSON.stringify(value)));
+  const rollback = {
+    gameState: snapshot(chat.gameState),
+    memberGameStates: snapshot(chat.memberGameStates),
+    storyTime: snapshot(chat.storyTime),
+    timeline: snapshot(chat.timeline) || [],
+  };
+  let content = rawContent;
+  let nextState = state;
+  if (ledgerOn) {
+    let target = null;
+    if (group) {
+      const ledgerPlugins = active.filter((p) => p.hook === 'state-ledger');
+      const restricted = ledgerPlugins.flatMap((p) => (Array.isArray(p.cardIds) ? p.cardIds : []));
+      const targetMsg = (chat.messages || []).find((m) => m.id === messageId);
+      const wokenIds = targetMsg && targetMsg.meta && Array.isArray(targetMsg.meta.wakeIds) ? targetMsg.meta.wakeIds : null;
+      const wokenOk = (m) => !wokenIds || wokenIds.includes(m.card.id);
+      target = groupMembers.find((m) => isStateCard(m.card) && wokenOk(m)) || groupMembers.find((m) => restricted.includes(m.card.id) && wokenOk(m)) || null;
+    } else {
+      const inst = instances.find((i) => i.id === chat.instanceId) || instances.find((i) => i.cardId === card.id) || null;
+      target = { card, instance: inst };
+    }
+    if (target) {
+      const targetIsState = isStateCard(target.card);
+      const base = group
+        ? ((chat.memberGameStates && chat.memberGameStates[target.card.id]) || (targetIsState ? createInitialGameState(target.card, target.instance) : null))
+        : (chat.gameState || createInitialGameState(target.card, target.instance));
+      if (base) {
+        const extracted = extractStatePatch(rawContent);
+        const ops = demo ? [...extracted.ops, ...makeDemoStateOps(userText || '')] : extracted.ops;
+        const result = applyStateOps(base, ops);
+        const nextGame = { ...result.state, turn: (Number(base.turn) || 0) + 1, updatedAt: new Date().toISOString() };
+        content = extracted.content;
+        nextState = patchMessage(nextState, chatId, messageId, (m) => ({
+          content,
+          meta: { ...(m.meta || {}), stateApplied: { ops: result.applied, rejected: result.rejected, parseErrors: extracted.errors, memberCardId: group ? target.card.id : undefined } },
+        }));
+        nextState = patchChat(nextState, chatId, (c) => (group
+          ? { ...c, memberGameStates: { ...(c.memberGameStates || {}), [target.card.id]: nextGame }, ...(target.card.id === c.cardId ? { gameState: nextGame } : {}) }
+          : { ...c, gameState: nextGame }));
+      }
+    }
+  }
+  if (storyOn) {
+    const story = extractStoryPatch(content);
+    content = story.content;
+    if (story.patch) nextState = patchChat(nextState, chatId, (c) => applyStoryPatch(c, story.patch));
+  }
+  if (content !== rawContent) nextState = patchMessage(nextState, chatId, messageId, (m) => ({ ...m, content }));
+  nextState = patchMessage(nextState, chatId, messageId, (m) => ({ ...m, meta: { ...(m.meta || {}), rollback } }));
+  return { state: nextState, content };
 }
 
 function patchMessage(state, chatId, messageId, updater) {
@@ -135,6 +237,12 @@ export default function App() {
 
   stateRef.current = state;
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const off = Boolean(state && state.settings && state.settings.animations === false);
+    document.documentElement.dataset.motion = off ? 'off' : 'on';
+  }, [state && state.settings ? state.settings.animations : true]);
+
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
     clearTimeout(toastTimer.current);
@@ -187,6 +295,30 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [state, loaded, showToast]);
 
+  // 关窗 / 刷新时把 550ms 防抖里还没写入的最新状态补交一次，避免刚保存的改动丢失。
+  useEffect(() => {
+    const flush = () => {
+      const snap = stateRef.current;
+      if (!snap) return;
+      try {
+        if (typeof window !== 'undefined' && window.moyu && typeof window.moyu.saveData === 'function') {
+          window.moyu.saveData(snap).catch(() => {});
+          return;
+        }
+        if (typeof window === 'undefined' || !/^https?:$/.test(window.location.protocol)) return;
+        const body = JSON.stringify(snap);
+        if (body.length <= 60000 && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          const blob = new Blob([body], { type: 'application/json' });
+          if (navigator.sendBeacon('/api/data', blob)) return;
+        }
+        fetch('/api/data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+      } catch { /* 窗口关闭时尽量保存，失败不阻塞退出 */ }
+    };
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    return () => { window.removeEventListener('beforeunload', flush); window.removeEventListener('pagehide', flush); };
+  }, []);
+
   useEffect(() => {
     const off = onChatChunk((data) => {
       const target = streamRef.current;
@@ -198,6 +330,12 @@ export default function App() {
         setState((prev) => patchMessage(prev, target.chatId, target.messageId, (m) => ({
           ...m,
           meta: { ...(m.meta || {}), reasoning: String((m.meta && m.meta.reasoning) || '') + data.reasoning },
+        })));
+      }
+      if (data.search) {
+        setState((prev) => patchMessage(prev, target.chatId, target.messageId, (m) => ({
+          ...m,
+          meta: { ...(m.meta || {}), searches: [...((m.meta && m.meta.searches) || []), data.search] },
         })));
       }
     });
@@ -224,6 +362,10 @@ export default function App() {
     if (!state || !activeChat) return null;
     return state.instances.find((i) => i.id === activeChat.instanceId) || state.instances.find((i) => i.cardId === activeChat.cardId) || null;
   }, [state, activeChat]);
+  const activeGroupMembers = useMemo(() => {
+    if (!state || !activeChat) return [];
+    return isGroupChat(activeChat) ? getGroupMembers(state.cards, state.instances, activeChat) : [];
+  }, [state, activeChat]);
   const lastMeta = useMemo(() => {
     if (!activeChat) return null;
     for (let i = activeChat.messages.length - 1; i >= 0; i--) {
@@ -235,7 +377,7 @@ export default function App() {
   const promptPreview = useMemo(() => {
     if (!state || !activeChat || !activeCard) return null;
     try {
-      return buildPrompt({ card: activeCard, instance: activeInstance, chat: activeChat, settings: state.settings, worldbooks: state.worldbooks, plugins: state.plugins || [], pluginEnabled: state.settings.pluginEnabled || {} });
+      return buildPrompt({ card: activeCard, instance: activeInstance, chat: activeChat, settings: state.settings, worldbooks: state.worldbooks, plugins: state.plugins || [], pluginEnabled: state.settings.pluginEnabled || {}, groupMembers: activeGroupMembers });
     } catch {
       return null;
     }
@@ -246,6 +388,38 @@ export default function App() {
   }, []);
 
   const askConfirm = useCallback((opts) => setConfirm(opts), []);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      const target = e.target;
+      const tag = target && target.tagName ? String(target.tagName) : '';
+      const typing = /INPUT|TEXTAREA|SELECT/.test(tag) || Boolean(target && target.isContentEditable);
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.altKey && !mod && !typing && (e.key === 'n' || e.key === 'N')) {
+        e.preventDefault();
+        setModal({ type: 'new-chat' });
+        return;
+      }
+      if (!mod || e.altKey) return;
+      const k = String(e.key || '').toLowerCase();
+      if (k === 'k') {
+        e.preventDefault();
+        updateUI({ view: 'cards' });
+        setTimeout(() => window.dispatchEvent(new Event('moyu-focus-card-search')), 90);
+      } else if (k === 'b') {
+        e.preventDefault();
+        updateUI({ sidebarOpen: (stateRef.current && stateRef.current.ui && stateRef.current.ui.sidebarOpen === false) });
+      } else if (k === 'j') {
+        e.preventDefault();
+        updateUI({ inspectorOpen: (stateRef.current && stateRef.current.ui && stateRef.current.ui.inspectorOpen === false) });
+      } else if (k === ',') {
+        e.preventDefault();
+        updateUI({ view: 'settings' });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [updateUI]);
 
   const copyText = useCallback(async (text, label = '已复制') => {
     try {
@@ -272,21 +446,136 @@ export default function App() {
     showToast(label);
   }, [showToast]);
 
-  const generateInto = useCallback(async ({ chatId, messageId, chatForPrompt, userText }) => {
+  // 新对话/新群聊的开场白：API 模式下让模型按当前实例数值生成；失败或离线时退回角色卡默认开场。
+  const generateOpeningInto = useCallback(async ({ chatId, messageId, chatForPrompt, card, instance, members = [], fallbackText = '', group = false }) => {
+    const snap = stateRef.current;
+    if (!snap) return;
+    const settings = snap.settings;
+    const useApi = settings.mode === 'api' && settings.apiKey && settings.model;
+    const statsFor = (m) => {
+      const base = normalizeInstanceStats(m.card, m.instance && m.instance.stats);
+      const gs = group
+        ? (chatForPrompt.memberGameStates && m.card ? chatForPrompt.memberGameStates[m.card.id] : null)
+        : chatForPrompt.gameState;
+      const cur = gs ? effectiveStatsFromGameState(m.card, gs) : null;
+      return cur ? { ...base, ...cur } : base;
+    };
+    const fallback = group
+      ? buildGroupOpening(members, statsFor)
+      : applyStatsToText(card.firstMes || '', card, statsFor({ card, instance }));
+    const useFallback = (reason) => {
+      setState((prev) => {
+        if (!fallback) {
+          return patchChat(prev, chatId, (c) => ({ ...c, messages: (c.messages || []).filter((m) => m.id !== messageId) }));
+        }
+        return patchMessage(prev, chatId, messageId, (m) => ({
+          content: fallback,
+          meta: { ...(m.meta || {}), pending: false, opening: true, group, openingSource: 'fallback', mode: 'api', model: settings.model, openingError: String(reason || '').slice(0, 300) },
+        }));
+      });
+      showToast(fallback ? '开场白生成未完成，已使用默认开场白' : '开场白生成失败，请检查模型设置', fallback ? 'info' : 'error');
+    };
+    if (!useApi) {
+      setState((prev) => fallback
+        ? patchMessage(prev, chatId, messageId, (m) => ({ content: fallback, meta: { ...(m.meta || {}), pending: false, opening: true, group, openingSource: 'fallback', mode: 'demo' } }))
+        : patchChat(prev, chatId, (c) => ({ ...c, messages: (c.messages || []).filter((m) => m.id !== messageId) })));
+      return;
+    }
+    streamingRef.current = true;
+    const streamId = uid('stream');
+    streamRef.current = { chatId, messageId, streamId };
+    const memberNames = members.map((m) => '【' + m.card.name + '】').join('、');
+    const instruction = group
+      ? ['【开场白生成】这是群聊的第一条消息。请根据上面的成员设定、关系与权威数值，直接写一段开场场景。', '要求：每位发言成员必须用「【角色名】」单独起段（可用名称：' + memberNames + '）；只写角色们的言行与场景，不替' + (card.userName || '用户') + '行动或说话；数值状态必须与权威数值一致；不要照抄任何角色卡的默认开场白。只输出开场白正文。'].join('\n')
+      : ['【开场白生成】这是新对话的第一条消息。请根据上面的角色设定、当前时间线与权威数值，直接写开场场景与角色的言行。', '要求：不要替' + (card.userName || '用户') + '行动或说话；只输出开场白正文；如写状态行，数值必须与权威数值一致；不要照抄角色卡的默认开场白。'].join('\n');
+    try {
+      const prompt = buildPrompt({ card, instance, chat: chatForPrompt, settings, worldbooks: snap.worldbooks, plugins: snap.plugins || [], pluginEnabled: settings.pluginEnabled || {}, groupMembers: group ? members : [] });
+      const messages = [...prompt.messages, { role: 'user', content: instruction }];
+      setState((prev) => patchMessage(prev, chatId, messageId, (m) => ({ meta: { ...(m.meta || {}), pending: true, opening: true, group, mode: 'api', model: settings.model, openingSource: 'model' } })));
+      setStreaming({ chatId, messageId, streamId, mode: 'api' });
+      const result = await completeChatSafe({ settings, messages, streamId, webSearch: false });
+      if (!aliveRef.current) return;
+      if (result && result.ok && result.content && result.content.trim()) {
+        const plain = extractStoryPatch(extractStatePatch(result.content).content).content;
+        const normalized = group
+          ? applyGroupStatsToText(plain, members, statsFor)
+          : applyStatsToText(plain, card, statsFor({ card, instance }));
+        setState((prev) => patchMessage(prev, chatId, messageId, (m) => ({
+          content: normalized,
+          meta: { ...(m.meta || {}), pending: false, opening: true, group, openingSource: 'model', mode: 'api', model: settings.model, reasoning: result.reasoning || (m.meta && m.meta.reasoning) || '' },
+        })));
+      } else {
+        useFallback((result && result.error) || '模型返回了空内容');
+      }
+    } catch (err) {
+      if (aliveRef.current) useFallback(String(err && err.message ? err.message : err));
+    } finally {
+      streamingRef.current = false;
+      if (streamRef.current && streamRef.current.streamId === streamId) streamRef.current = null;
+      if (aliveRef.current) setStreaming(null);
+    }
+  }, [showToast]);
+
+  const generateInto = useCallback(async ({ chatId, messageId, chatForPrompt, userText, wakeIds: forcedWakeIds = null, wakeInfo: forcedWakeInfo = null }) => {
     const snap = stateRef.current;
     if (!snap) return;
     const chat = snap.chats.find((c) => c.id === chatId) || chatForPrompt;
     const card = snap.cards.find((c) => c.id === chat.cardId);
     if (!card) return;
-    const instance = snap.instances.find((i) => i.id === chat.instanceId) || snap.instances.find((i) => i.cardId === chat.cardId) || { name: card.name, note: '' };
     const settings = snap.settings;
-    const prompt = buildPrompt({ card, instance, chat: chatForPrompt, settings, worldbooks: snap.worldbooks, plugins: snap.plugins || [], pluginEnabled: settings.pluginEnabled || {} });
+    const groupMembers = isGroupChat(chat) ? getGroupMembers(snap.cards, snap.instances, chat) : [];
+    const primaryMember = groupMembers.length ? (groupMembers.find((m) => m.card.id === chat.cardId) || groupMembers[0]) : null;
+    const instance = primaryMember ? (primaryMember.instance || { name: card.name, note: '' }) : (snap.instances.find((i) => i.id === chat.instanceId) || snap.instances.find((i) => i.cardId === chat.cardId) || { name: card.name, note: '' });
+    const useApi = settings.mode === 'api' && settings.apiKey && settings.model;
+    streamingRef.current = true;
+
+    // 群聊调度 Agent：先决定这一条用户发言唤醒哪些成员，再只把被唤醒成员写进本轮提示词。
+    let allowedSpeakerIds = null;
+    let wakeInfo = null;
+    if (groupMembers.length >= 2) {
+      const activeForGroup = activePluginsForCards(snap.plugins || [], settings.pluginEnabled || {}, groupMembers.map((m) => m.card.id));
+      const directorPlugin = getDirectorPlugin(activeForGroup);
+      if (directorPlugin) {
+        const validForced = Array.isArray(forcedWakeIds) ? forcedWakeIds.filter((id) => groupMembers.some((m) => m.card.id === id)) : [];
+        if (validForced.length) {
+          allowedSpeakerIds = groupMembers.filter((m) => validForced.includes(m.card.id)).map((m) => m.card.id);
+          wakeInfo = {
+            ...(forcedWakeInfo && typeof forcedWakeInfo === 'object' ? forcedWakeInfo : {}),
+            ids: [...allowedSpeakerIds],
+            names: groupMembers.filter((m) => allowedSpeakerIds.includes(m.card.id)).map((m) => m.card.name),
+            mode: (forcedWakeInfo && forcedWakeInfo.mode) || 'reuse',
+          };
+        } else {
+          const routed = await routeGroupSpeakers({
+            complete: completeChatSafe,
+            settings,
+            useApi: Boolean(useApi),
+            pluginPrompt: directorPlugin.prompt || '',
+            members: groupMembers,
+            chat: chatForPrompt,
+            userText,
+          });
+          allowedSpeakerIds = routed.ids;
+          wakeInfo = routed.info;
+        }
+      }
+    }
+
+    const prompt = buildPrompt({ card, instance, chat: chatForPrompt, settings, worldbooks: snap.worldbooks, plugins: snap.plugins || [], pluginEnabled: settings.pluginEnabled || {}, groupMembers, allowedSpeakerIds });
+    const webSearch = prompt.activePlugins.some((p) => p.hook === 'web-search');
     const activated = prompt.scan.entries.map((e) => ({ comment: e.entry.comment, matchedKeys: e.matchedKeys, order: e.entry.order, position: e.entry.position, bookName: e.bookName }));
     const worldbookNames = [...new Set(prompt.activeBooks.map((b) => b.name))];
     const pluginNames = (prompt.activePlugins || []).map((p) => p.name);
     const baseMeta = { worldbookNames, activated, pluginNames, tokenEstimate: prompt.tokenEstimate };
-    const useApi = settings.mode === 'api' && settings.apiKey && settings.model;
-    streamingRef.current = true;
+    if (allowedSpeakerIds && allowedSpeakerIds.length) {
+      baseMeta.wakeIds = [...allowedSpeakerIds];
+      baseMeta.wakeInfo = wakeInfo || {
+        ids: [...allowedSpeakerIds],
+        names: groupMembers.filter((m) => allowedSpeakerIds.includes(m.card.id)).map((m) => m.card.name),
+        reason: '',
+        mode: 'local',
+      };
+    }
 
     try {
       if (useApi) {
@@ -295,11 +584,14 @@ export default function App() {
         const meta = { ...baseMeta, mode: 'api', model: settings.model, pending: true, reasoning: '' };
         setState((prev) => patchMessage(prev, chatId, messageId, { meta }));
         setStreaming({ chatId, messageId, streamId, mode: 'api' });
-        const result = await completeChatSafe({ settings, messages: prompt.messages, streamId });
+        const result = await completeChatSafe({ settings, messages: prompt.messages, streamId, webSearch });
         if (!aliveRef.current) return;
         if (result && result.ok && result.content) {
+          const rawForTurn = allowedSpeakerIds && allowedSpeakerIds.length
+            ? filterContentToSpeakers(result.content, groupMembers, allowedSpeakerIds)
+            : result.content;
           setState((prev) => {
-            const fin = finalizeTurnState(prev, { chatId, messageId, rawContent: result.content, userText, demo: false });
+            const fin = finalizeTurnState(prev, { chatId, messageId, rawContent: rawForTurn, userText, demo: false });
             return patchMessage(fin.state, chatId, messageId, (m) => ({ content: fin.content, meta: { ...meta, ...(m.meta || {}), pending: false, reasoning: result.reasoning || (m.meta && m.meta.reasoning) || '' } }));
           });
         } else {
@@ -311,7 +603,13 @@ export default function App() {
         const meta = { ...baseMeta, mode: 'demo', pending: true };
         setState((prev) => patchMessage(prev, chatId, messageId, { meta }));
         setStreaming({ chatId, messageId, streamId: null, mode: 'demo' });
-        const fullText = generateDemoReply({ card, instance, chat: chatForPrompt, userText });
+        const speakerMembers = allowedSpeakerIds && allowedSpeakerIds.length
+          ? groupMembers.filter((m) => allowedSpeakerIds.includes(m.card.id))
+          : groupMembers;
+        const pickedMembers = speakerMembers.length ? speakerMembers : groupMembers;
+        const fullText = groupMembers.length > 1
+          ? pickedMembers.map((m) => '【' + m.card.name + '】\n' + applyStatsToText(generateDemoReply({ card: m.card, instance: m.instance, chat: chatForPrompt, userText }), m.card, m.instance && m.instance.stats)).join('\n\n')
+          : applyStatsToText(generateDemoReply({ card, instance, chat: chatForPrompt, userText }), card, instance && instance.stats);
         const chunks = smartChunks(fullText);
         for (const chunk of chunks) {
           await sleep(13);
@@ -345,7 +643,8 @@ export default function App() {
     const userMessage = { id: uid('msg'), role: 'user', content: text, createdAt: now };
     const assistantMessage = { id: uid('msg'), role: 'assistant', content: '', createdAt: now, meta: { pending: true } };
     const hadMessages = (chat.messages || []).length > 0;
-    const nextTitle = hadMessages ? chat.title : (truncate(text.replace(/\s+/g, ' '), 18) || chat.title);
+    // 群聊标题由群名与成员决定，不被第一条用户消息覆盖。
+    const nextTitle = (isGroupChat(chat) || hadMessages) ? chat.title : (truncate(text.replace(/\s+/g, ' '), 18) || chat.title);
     const chatForPrompt = { ...chat, title: nextTitle, messages: [...(chat.messages || []), userMessage] };
     setState((prev) => patchChat(prev, chat.id, (c) => ({ ...c, title: nextTitle, messages: [...(c.messages || []), userMessage, assistantMessage] })));
     streamingRef.current = true;
@@ -362,11 +661,15 @@ export default function App() {
     const before = chat.messages.slice(0, idx);
     const lastUser = [...before].reverse().find((m) => m.role === 'user');
     if (!lastUser) { showToast('这条开场之前没有用户消息', 'info'); return; }
+    const rollback = message.meta && message.meta.rollback ? message.meta.rollback : null;
+    const prevWakeIds = message.meta && Array.isArray(message.meta.wakeIds) ? message.meta.wakeIds : null;
+    const prevWakeInfo = message.meta && message.meta.wakeInfo ? message.meta.wakeInfo : null;
+    const restored = restoreFromRollback(chat, rollback);
     const now = new Date().toISOString();
     const placeholder = { id: uid('msg'), role: 'assistant', content: '', createdAt: now, meta: { pending: true } };
-    setState((prev) => patchChat(prev, chat.id, (c) => ({ ...c, messages: [...before, placeholder] })));
+    setState((prev) => patchChat(prev, chat.id, (c) => restoreFromRollback({ ...c, messages: [...before, placeholder] }, rollback)));
     streamingRef.current = true;
-    generateInto({ chatId: chat.id, messageId: placeholder.id, chatForPrompt: { ...chat, messages: before }, userText: lastUser.content });
+    generateInto({ chatId: chat.id, messageId: placeholder.id, chatForPrompt: { ...restored, messages: before }, userText: lastUser.content, wakeIds: prevWakeIds, wakeInfo: prevWakeInfo });
   }, [generateInto, showToast]);
 
   const deleteMessage = useCallback((message) => {
@@ -378,7 +681,10 @@ export default function App() {
       confirmLabel: '删除消息',
       danger: true,
       onConfirm: () => {
-        setState((prev) => patchChat(prev, activeChat.id, (c) => ({ ...c, messages: (c.messages || []).filter((m) => m.id !== message.id) })));
+        setState((prev) => patchChat(prev, activeChat.id, (c) => {
+          const repaired = repairSummaryAfterDelete(c.messages || [], message.id, c.summaryUpToId, c.contextSummary);
+          return { ...c, messages: repaired.messages, summaryUpToId: repaired.summaryUpToId, contextSummary: repaired.contextSummary };
+        }));
         showToast('消息已删除', 'info');
       },
     });
@@ -395,6 +701,7 @@ export default function App() {
     if (!slice.ok) { showToast(slice.reason, 'info'); return; }
     const card = snap.cards.find((c) => c.id === chat.cardId);
     const instance = snap.instances.find((i) => i.id === chat.instanceId) || snap.instances.find((i) => i.cardId === chat.cardId) || { name: card ? card.name : '', note: '' };
+    const members = isGroupChat(chat) ? getGroupMembers(snap.cards, snap.instances, chat) : [];
     const settings = snap.settings;
     const useApi = settings.mode === 'api' && settings.apiKey && settings.model;
     compressingRef.current = true;
@@ -403,13 +710,13 @@ export default function App() {
       let summary = '';
       let mode = 'demo';
       if (useApi) {
-        const res = await completeChatSafe({ settings, messages: compressionMessages({ card, instance, chat, cutoffIndex: slice.cutoffIndex }), streamId: null });
+        const res = await completeChatSafe({ settings, messages: compressionMessages({ card, instance, chat, cutoffIndex: slice.cutoffIndex, members }), streamId: null });
         if (!res || !res.ok || !res.content) throw new Error((res && res.error) || '模型返回了空摘要。');
         summary = String(res.content).trim();
         mode = 'api';
       } else {
         await sleep(420);
-        summary = localSummary({ card, instance, chat, cutoffIndex: slice.cutoffIndex });
+        summary = localSummary({ card, instance, chat, cutoffIndex: slice.cutoffIndex, members });
       }
       setState((prev) => patchChat(prev, chat.id, (c) => ({
         ...c,
@@ -449,6 +756,8 @@ export default function App() {
     if (!chat) return;
     const card = snap.cards.find((c) => c.id === chat.cardId);
     if (!card) return;
+    const group = isGroupChat(chat);
+    const groupMembers = group ? getGroupMembers(snap.cards, snap.instances, chat) : [];
     const instance = snap.instances.find((i) => i.id === chat.instanceId) || snap.instances.find((i) => i.cardId === card.id) || null;
     askConfirm({
       title: '重置本对话的数值？',
@@ -456,7 +765,13 @@ export default function App() {
       confirmLabel: '重置数值',
       danger: true,
       onConfirm: () => {
-        setState((prev) => patchChat(prev, chat.id, (c) => ({ ...c, gameState: createInitialGameState(card, instance) })));
+        setState((prev) => patchChat(prev, chat.id, (c) => {
+          if (!group) return { ...c, gameState: createInitialGameState(card, instance) };
+          const memberGameStates = {};
+          for (const m of groupMembers) if (isStateCard(m.card)) memberGameStates[m.card.id] = createInitialGameState(m.card, m.instance);
+          const hasState = Object.keys(memberGameStates).length > 0;
+          return { ...c, memberGameStates: hasState ? memberGameStates : null, gameState: hasState ? (memberGameStates[c.cardId] || null) : null };
+        }));
         showToast('数值已重置为实例初始值', 'info');
       },
     });
@@ -465,6 +780,7 @@ export default function App() {
   const handleCreateChat = useCallback((cardId, instanceId, options = {}, overrideInstance = null) => {
     const snap = stateRef.current;
     if (!snap) return;
+    if (streamingRef.current) { showToast('上一段内容还在生成，稍等片刻', 'info'); return; }
     const card = snap.cards.find((c) => c.id === cardId);
     if (!card) return;
     let inst = snap.instances.find((i) => i.id === instanceId && i.cardId === cardId);
@@ -472,8 +788,12 @@ export default function App() {
     if (!inst) inst = { id: uid('inst'), cardId, name: card.name, note: '默认时间线', stats: normalizeInstanceStats(card, null), createdAt: new Date().toISOString() };
     const now = new Date().toISOString();
     const chatId = uid('chat');
-    const opening = options.withOpening !== false && card.firstMes
-      ? [{ id: uid('msg'), role: 'assistant', content: card.firstMes, createdAt: now, meta: { mode: 'seed', opening: true } }]
+    const openingText = applyStatsToText(card.firstMes || '', card, normalizeInstanceStats(card, inst.stats));
+    const useOpeningModel = options.withOpening !== false && snap.settings.mode === 'api' && snap.settings.apiKey && snap.settings.model;
+    const opening = options.withOpening !== false
+      ? (useOpeningModel
+        ? [{ id: uid('msg'), role: 'assistant', content: '', createdAt: now, meta: { mode: 'api', opening: true, pending: true } }]
+        : (openingText ? [{ id: uid('msg'), role: 'assistant', content: openingText, createdAt: now, meta: { mode: 'seed', opening: true } }] : []))
       : [];
     const chat = { id: chatId, cardId, instanceId: inst.id, title: options.title || '新的相遇', worldbookIds: [...(card.worldbookIds || [])], messages: opening, contextSummary: '', summaryUpToId: null, gameState: createInitialGameState(card, inst), createdAt: now, updatedAt: now };
     const instObj = inst;
@@ -483,15 +803,159 @@ export default function App() {
       return { ...prev, instances: exists ? prev.instances : [...prev.instances, instObj], chats: [chat, ...prev.chats], ui: { ...prev.ui, view: 'chat', activeChatId: chatId } };
     });
     setModal(null);
-    showToast('已开始新对话');
-  }, [showToast]);
+    if (useOpeningModel && opening.length) {
+      generateOpeningInto({ chatId, messageId: opening[0].id, chatForPrompt: { ...chat, messages: [] }, card, instance: inst, members: [], fallbackText: openingText, group: false });
+      showToast('正在生成开场白…', 'info');
+    } else {
+      showToast('已开始新对话');
+    }
+  }, [generateOpeningInto, showToast]);
 
   const handleStartChatFromCard = useCallback((cardId) => {
     const snap = stateRef.current;
     if (!snap) return;
-    const own = snap.instances.filter((i) => i.cardId === cardId);
+    const own = snap.instances.filter((i) => i.cardId === cardId && !i.groupChatId);
     handleCreateChat(cardId, own.length ? own[own.length - 1].id : null);
   }, [handleCreateChat]);
+
+  const handleCreateGroupChat = useCallback((cardIds, options = {}) => {
+    const snap = stateRef.current;
+    if (!snap) return;
+    if (streamingRef.current) { showToast('上一段内容还在生成，稍等片刻', 'info'); return; }
+    const ids = uniqueIds(cardIds || []).filter((id) => snap.cards.some((c) => c.id === id));
+    if (ids.length < 2) { showToast('群聊至少需要两张角色卡', 'info'); return; }
+    const cards = ids.map((id) => snap.cards.find((c) => c.id === id));
+    const primary = cards[0];
+    const now = new Date().toISOString();
+    const chatId = uid('chat');
+    const choices = options.instanceChoices && typeof options.instanceChoices === 'object' ? options.instanceChoices : {};
+    const allInstances = [...snap.instances];
+    const created = [];
+    const memberInstanceIds = {};
+    for (const card of cards) {
+      const picked = choices[card.id];
+      let inst = picked ? allInstances.find((i) => i.id === picked && i.cardId === card.id) : null;
+      if (!inst) {
+        const instId = groupMemberInstanceId(chatId, card.id);
+        inst = allInstances.find((i) => i.id === instId) || { ...makeGroupMemberInstance(card, chatId, now), id: instId };
+        if (!allInstances.some((i) => i.id === inst.id)) { created.push(inst); allInstances.push(inst); }
+      }
+      memberInstanceIds[card.id] = inst.id;
+    }
+    const members = cards.map((c) => ({ card: c, instance: allInstances.find((i) => i.id === memberInstanceIds[c.id]) || null }));
+    const openingText = buildGroupOpening(members, (m) => normalizeInstanceStats(m.card, m.instance && m.instance.stats));
+    const useOpeningModel = snap.settings.mode === 'api' && snap.settings.apiKey && snap.settings.model;
+    const opening = useOpeningModel
+      ? [{ id: uid('msg'), role: 'assistant', content: '', createdAt: now, meta: { mode: 'api', opening: true, group: true, pending: true } }]
+      : (openingText ? [{ id: uid('msg'), role: 'assistant', content: openingText, createdAt: now, meta: { mode: 'seed', opening: true, group: true } }] : []);
+    const memberGameStates = {};
+    for (const m of members) if (isStateCard(m.card)) memberGameStates[m.card.id] = createInitialGameState(m.card, m.instance);
+    const hasState = Object.keys(memberGameStates).length > 0;
+    const autoTitle = makeGroupTitle(cards);
+    const customTitle = String(options.title || '').trim();
+    const titleAuto = !customTitle || customTitle === autoTitle;
+    const chat = {
+      id: chatId, cardId: primary.id, instanceId: memberInstanceIds[primary.id],
+      title: titleAuto ? autoTitle : customTitle, titleAuto,
+      groupCardIds: ids, memberInstanceIds, memberGameStates: hasState ? memberGameStates : null,
+      worldbookIds: [...new Set(cards.flatMap((c) => c.worldbookIds || []))],
+      pinned: false, archived: false, group: '', messages: opening, contextSummary: '', summaryUpToId: null,
+      gameState: hasState ? (memberGameStates[primary.id] || null) : null,
+      storyTime: { current: '', location: '', note: '' }, timeline: [], notes: [],
+      createdAt: now, updatedAt: now,
+    };
+    setState((prev) => {
+      if (!prev) return prev;
+      const existingIds = new Set(prev.instances.map((i) => i.id));
+      const add = created.filter((i) => !existingIds.has(i.id));
+      return { ...prev, instances: [...prev.instances, ...add], chats: [chat, ...prev.chats], ui: { ...prev.ui, view: 'chat', activeChatId: chatId } };
+    });
+    setModal(null);
+    if (useOpeningModel && opening.length) {
+      generateOpeningInto({ chatId, messageId: opening[0].id, chatForPrompt: chat, card: primary, instance: members[0].instance || { name: primary.name, note: '' }, members, fallbackText: openingText, group: true });
+    }
+    showToast('群聊已创建');
+  }, [generateOpeningInto, showToast]);
+
+  const handleUpdateGroupChat = useCallback((chatId, payload = {}) => {
+    const snap = stateRef.current;
+    if (!snap) return;
+    const chat = snap.chats.find((c) => c.id === chatId);
+    if (!chat) return;
+    const oldIds = chat.groupCardIds || [];
+    const oldCards = cardsInOrder(snap.cards, oldIds);
+    const newIds = uniqueIds(payload.memberIds || oldIds).filter((id) => snap.cards.some((c) => c.id === id));
+    if (newIds.length < 2) { showToast('群聊至少需要两张角色卡', 'info'); return; }
+    const newCards = newIds.map((id) => snap.cards.find((c) => c.id === id));
+    const removedCards = oldCards.filter((c) => !newIds.includes(c.id));
+    const choices = payload.instanceChoices && typeof payload.instanceChoices === 'object' ? payload.instanceChoices : {};
+    const now = new Date().toISOString();
+    const allInstances = [...snap.instances];
+    const created = [];
+    const oldMap = chat.memberInstanceIds && typeof chat.memberInstanceIds === 'object' ? chat.memberInstanceIds : {};
+    const memberInstanceIds = {};
+    for (const card of newCards) {
+      const picked = choices[card.id];
+      let inst = (picked ? allInstances.find((i) => i.id === picked && i.cardId === card.id) : null)
+        || allInstances.find((i) => i.id === oldMap[card.id] && i.cardId === card.id)
+        || null;
+      if (!inst) {
+        const instId = groupMemberInstanceId(chatId, card.id);
+        inst = allInstances.find((i) => i.id === instId) || { ...makeGroupMemberInstance(card, chatId, now), id: instId };
+        if (!allInstances.some((i) => i.id === inst.id)) { created.push(inst); allInstances.push(inst); }
+      }
+      memberInstanceIds[card.id] = inst.id;
+    }
+    const primary = newCards[0];
+    const autoOld = makeGroupTitle(oldCards);
+    const titleWasAuto = Boolean(chat.titleAuto) || chat.title === autoOld;
+    const customTitle = String(payload.title || '').trim();
+    const autoNew = makeGroupTitle(newCards);
+    const payloadIsAuto = !customTitle || customTitle === autoOld || customTitle === chat.title;
+    const titleAuto = customTitle === autoNew || (titleWasAuto && payloadIsAuto);
+    const nextTitle = titleAuto ? autoNew : (customTitle || autoNew);
+    const members = newCards.map((c) => ({ card: c, instance: allInstances.find((i) => i.id === memberInstanceIds[c.id]) || null }));
+    const openingText = buildGroupOpening(members, (m) => normalizeInstanceStats(m.card, m.instance && m.instance.stats));
+    const memberGameStates = {};
+    for (const m of members) {
+      if (!isStateCard(m.card)) continue;
+      memberGameStates[m.card.id] = (chat.memberGameStates && chat.memberGameStates[m.card.id]) || createInitialGameState(m.card, m.instance);
+    }
+    const hasState = Object.keys(memberGameStates).length > 0;
+    setState((prev) => {
+      if (!prev) return prev;
+      const existingIds = new Set(prev.instances.map((i) => i.id));
+      const add = created.filter((i) => !existingIds.has(i.id));
+      const chats = prev.chats.map((c) => {
+        if (c.id !== chatId) return c;
+        const hasOpening = (c.messages || []).some((m) => m.role === 'assistant' && m.meta && m.meta.opening && m.meta.group);
+        const hasModelOpening = (c.messages || []).some((m) => m.role === 'assistant' && m.meta && m.meta.opening && m.meta.group && m.meta.openingSource === 'model');
+        const messages = openingText && hasOpening && !hasModelOpening
+          ? c.messages.map((m) => (m.role === 'assistant' && m.meta && m.meta.opening && m.meta.group ? { ...m, content: openingText } : m))
+          : (c.messages || []);
+        const keptBooks = (c.worldbookIds || []).filter((id) => {
+          const book = (prev.worldbooks || []).find((b) => b.id === id);
+          return book && (!book.embeddedFor || newIds.includes(book.embeddedFor));
+        });
+        const worldbookIds = [...new Set([...keptBooks, ...newCards.flatMap((card) => card.worldbookIds || [])])];
+        const formerMembers = mergeFormerMembers(c.formerMembers, removedCards).filter((m) => !newIds.includes(m.id));
+        return {
+          ...c,
+          groupCardIds: newIds, memberInstanceIds,
+          memberGameStates: hasState ? memberGameStates : null,
+          formerMembers,
+          cardId: primary.id, instanceId: memberInstanceIds[primary.id],
+          gameState: hasState ? (memberGameStates[primary.id] || null) : null,
+          title: nextTitle, titleAuto, worldbookIds, messages, updatedAt: now,
+        };
+      });
+      const usedInstances = new Set(Object.values(memberInstanceIds));
+      const instances = [...prev.instances, ...add].filter((i) => i.groupChatId !== chatId || usedInstances.has(i.id));
+      return { ...prev, instances, chats };
+    });
+    setModal(null);
+    showToast('群聊已更新');
+  }, [showToast]);
 
   const handleStartChatWithInstance = useCallback((instanceId) => {
     const snap = stateRef.current;
@@ -526,8 +990,50 @@ export default function App() {
       const inst = prev.instances.find((i) => i.id === instanceId);
       if (!inst) return prev;
       const card = prev.cards.find((c) => c.id === inst.cardId);
+      const beforeStats = normalizeInstanceStats(card, inst.stats);
       const nextStats = normalizeInstanceStats(card, stats);
-      return { ...prev, instances: prev.instances.map((i) => (i.id === instanceId ? { ...i, stats: nextStats } : i)) };
+      const diffs = {};
+      for (const key of Object.keys(nextStats)) {
+        if (nextStats[key] !== beforeStats[key]) diffs[key] = nextStats[key] - beforeStats[key];
+      }
+      const hasDiff = Object.keys(diffs).length > 0;
+      const shiftGame = (gs) => {
+        if (!gs || !hasDiff) return gs;
+        const copy = JSON.parse(JSON.stringify(gs));
+        if (diffs.stones != null) copy.stones = Math.max(0, (Number(copy.stones) || 0) + diffs.stones);
+        for (const key of ['cultivation', 'hp', 'mp']) {
+          if (diffs[key] == null || !copy[key] || typeof copy[key] !== 'object') continue;
+          let value = (Number(copy[key].current) || 0) + diffs[key];
+          const max = Number(copy[key].max);
+          if (Number.isFinite(max)) value = Math.min(max, value);
+          copy[key].current = Math.max(0, value);
+        }
+        return copy;
+      };
+      const instances = prev.instances.map((i) => (i.id === instanceId ? { ...i, stats: nextStats } : i));
+      const chats = prev.chats.map((c) => {
+        const group = isGroupChat(c);
+        const affectsSingle = !group && c.instanceId === instanceId;
+        const affectsGroup = group && c.memberInstanceIds && c.memberInstanceIds[inst.cardId] === instanceId;
+        if (!affectsSingle && !affectsGroup) return c;
+        let next = { ...c };
+        if (affectsGroup) {
+          if (c.memberGameStates && c.memberGameStates[inst.cardId]) {
+            const updated = shiftGame(c.memberGameStates[inst.cardId]);
+            next.memberGameStates = { ...c.memberGameStates, [inst.cardId]: updated };
+            if (c.cardId === inst.cardId) next.gameState = updated;
+          }
+          const messages = rebuildGroupOpening(c, prev.cards, instances);
+          if (messages) next.messages = messages;
+        } else {
+          if (c.gameState) next.gameState = shiftGame(c.gameState);
+          if (Array.isArray(c.messages)) {
+            next.messages = c.messages.map((m) => (m.role === 'assistant' && m.meta && m.meta.opening ? { ...m, content: applyStatsToText(m.content, card, nextStats) } : m));
+          }
+        }
+        return next;
+      });
+      return { ...prev, instances, chats };
     });
   }, []);
 
@@ -537,25 +1043,74 @@ export default function App() {
     const existing = snap.cards.find((c) => c.id === card.id);
     const now = new Date().toISOString();
     const saved = { ...card, createdAt: existing ? existing.createdAt : now, updatedAt: now, isBuiltin: existing ? existing.isBuiltin : false };
-    setState((prev) => ({ ...prev, cards: existing ? prev.cards.map((c) => (c.id === saved.id ? saved : c)) : [...prev.cards, saved] }));
+    setState((prev) => {
+      const addInstance = !existing && !prev.instances.some((i) => i.cardId === saved.id);
+      const instances = addInstance
+        ? [...prev.instances, { id: uid('inst'), cardId: saved.id, name: saved.name, note: '默认时间线', stats: normalizeInstanceStats(saved, null), createdAt: now }]
+        : prev.instances;
+      return { ...prev, cards: existing ? prev.cards.map((c) => (c.id === saved.id ? saved : c)) : [...prev.cards, saved], instances };
+    });
     setModal(null);
-    showToast(existing ? '角色卡已保存' : '新角色卡已加入角色库');
+    showToast(existing ? '角色卡已保存' : '新角色卡已加入角色库，并自动补了默认实例');
   }, [showToast]);
 
   const handleDeleteCard = useCallback((cardId) => {
     const snap = stateRef.current;
     if (!snap) return;
     const card = snap.cards.find((c) => c.id === cardId);
+    const involvedGroups = snap.chats.filter((c) => isGroupChat(c) && (c.groupCardIds || []).includes(cardId));
+    const keptGroups = involvedGroups.filter((c) => (c.groupCardIds || []).filter((id) => id !== cardId).length >= 2);
+    const droppedGroups = involvedGroups.filter((c) => (c.groupCardIds || []).filter((id) => id !== cardId).length < 2);
+    let message = '这张卡、它的角色实例以及这些实例的全部对话都会一起移除。绑定它的世界书会保留在书架上。';
+    if (involvedGroups.length) {
+      message = '这张卡、它的角色实例与单人对话会一起移除。';
+      if (keptGroups.length) message += '它参与的群聊 ' + keptGroups.map((c) => '「' + c.title + '」').join('、') + ' 会保留给其余成员。';
+      if (droppedGroups.length) message += '删除后不足两位成员的群聊 ' + droppedGroups.map((c) => '「' + c.title + '」').join('、') + ' 会一并移除。';
+      message += '绑定它的世界书会保留在书架上。';
+    }
     askConfirm({
       title: '删除角色卡「' + (card ? card.name : '') + '」？',
-      message: '这张卡、它的角色实例以及这些实例的全部对话都会一起移除。绑定它的世界书会保留在书架上。',
+      message,
       confirmLabel: '删除角色卡',
       danger: true,
       onConfirm: () => {
         setState((prev) => {
-          const chats = prev.chats.filter((c) => c.cardId !== cardId);
+          if (!prev) return prev;
+          const remainingCards = prev.cards.filter((c) => c.id !== cardId);
+          const remainingInstances = prev.instances.filter((i) => i.cardId !== cardId);
+          const chats = [];
+          for (const c of prev.chats) {
+            if (isGroupChat(c)) {
+              const members = uniqueIds(c.groupCardIds || []).filter((id) => id !== cardId && remainingCards.some((x) => x.id === id));
+              if (members.length >= 2) {
+                const map = { ...(c.memberInstanceIds || {}) };
+                delete map[cardId];
+                const mgs = c.memberGameStates ? { ...c.memberGameStates } : null;
+                if (mgs) delete mgs[cardId];
+                const primary = members[0];
+                const rebuilt = rebuildGroupOpening({ ...c, groupCardIds: members, memberInstanceIds: map }, remainingCards, remainingInstances);
+                const oldCards = cardsInOrder(prev.cards, c.groupCardIds || []);
+                const titleAuto = Boolean(c.titleAuto) || c.title === makeGroupTitle(oldCards);
+                const formerMembers = mergeFormerMembers(c.formerMembers, card ? [card] : []).filter((m) => !members.includes(m.id));
+                chats.push({
+                  ...c, groupCardIds: members, memberInstanceIds: map,
+                  memberGameStates: mgs && Object.keys(mgs).length ? mgs : null, formerMembers,
+                  cardId: primary, instanceId: map[primary] || null,
+                  gameState: mgs && mgs[primary] ? mgs[primary] : null,
+                  title: titleAuto ? makeGroupTitle(members.map((id) => remainingCards.find((x) => x.id === id)).filter(Boolean)) : c.title,
+                  messages: rebuilt || c.messages || [],
+                  updatedAt: new Date().toISOString(),
+                });
+              }
+              continue;
+            }
+            if (c.cardId === cardId) continue;
+            chats.push(c);
+          }
           const activeId = chats.some((c) => c.id === prev.ui.activeChatId) ? prev.ui.activeChatId : (chats[0] ? chats[0].id : null);
-          return { ...prev, cards: prev.cards.filter((c) => c.id !== cardId), instances: prev.instances.filter((i) => i.cardId !== cardId), chats, ui: { ...prev.ui, activeChatId: activeId, view: 'cards' } };
+          const liveGroupIds = new Set(chats.filter((c) => isGroupChat(c)).map((c) => c.id));
+          const instances = remainingInstances.filter((i) => !i.groupChatId || liveGroupIds.has(i.groupChatId));
+          return { ...prev, cards: remainingCards, instances, chats, ui: { ...prev.ui, activeChatId: activeId, view: 'cards' } };
         });
         setModal(null);
         showToast('角色卡已删除', 'info');
@@ -563,14 +1118,24 @@ export default function App() {
     });
   }, [askConfirm, showToast]);
 
+  const handleChangeChatFields = useCallback((patch) => {
+    const snap = stateRef.current;
+    if (!snap || !snap.ui.activeChatId) return;
+    setState((prev) => patchChat(prev, snap.ui.activeChatId, patch));
+  }, []);
+  const handleUpdateChatMeta = useCallback((chatId, patch) => {
+    setState((prev) => (prev ? { ...prev, chats: prev.chats.map((c) => (c.id === chatId ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c)) } : prev));
+  }, []);
   const handleNewCard = useCallback(() => setModal({ type: 'card-editor', card: newBlankCard(), isNew: true }), []);
   const handleOpenCard = useCallback((cardId) => setModal({ type: 'card-editor', cardId, isNew: false }), []);
 
-  const handleAddWorldbook = useCallback(() => {
-    const book = newBlankWorldbook('新世界书');
+  const handleAddWorldbook = useCallback((parentId = '') => {
+    const parent = parentId ? (stateRef.current?.worldbooks || []).find((b) => b.id === parentId) : null;
+    const book = newBlankWorldbook(parent ? '新小世界书' : '新世界书', parent ? parent.id : '');
     setState((prev) => (prev ? { ...prev, worldbooks: [...prev.worldbooks, book] } : prev));
     updateUI({ view: 'worlds' });
-    showToast('已新建一本世界书', 'info');
+    showToast(parent ? '已在「' + parent.name + '」下新建小世界书' : '已新建一本大世界书', 'info');
+    return book;
   }, [showToast, updateUI]);
 
   const handleChangeBook = useCallback((bookId, updater) => {
@@ -581,19 +1146,24 @@ export default function App() {
   }, []);
 
   const handleDeleteBook = useCallback((book) => {
+    const children = (stateRef.current?.worldbooks || []).filter((b) => b.parentId === book.id);
+    const totalEntries = (book.entries || []).length + children.reduce((n, b) => n + (b.entries || []).length, 0);
     askConfirm({
       title: '删除世界书「' + book.name + '」？',
-      message: '这本文书以及它的 ' + book.entries.length + ' 条条目会被移除，并从所有角色卡与对话的绑定里解绑。',
+      message: '这本文书' + (children.length ? '以及它下面的 ' + children.length + ' 本小世界书' : '') + '共 ' + totalEntries + ' 条条目会被移除，并从所有角色卡与对话的绑定里解绑。',
       confirmLabel: '删除世界书',
       danger: true,
       onConfirm: () => {
-        setState((prev) => ({
-          ...prev,
-          worldbooks: prev.worldbooks.filter((b) => b.id !== book.id),
-          cards: prev.cards.map((c) => ({ ...c, worldbookIds: (c.worldbookIds || []).filter((id) => id !== book.id) })),
-          chats: prev.chats.map((c) => ({ ...c, worldbookIds: (c.worldbookIds || []).filter((id) => id !== book.id) })),
-        }));
-        showToast('世界书已删除', 'info');
+        setState((prev) => {
+          const removeIds = new Set([book.id, ...prev.worldbooks.filter((b) => b.parentId === book.id).map((b) => b.id)]);
+          return {
+            ...prev,
+            worldbooks: prev.worldbooks.filter((b) => !removeIds.has(b.id)),
+            cards: prev.cards.map((c) => ({ ...c, worldbookIds: (c.worldbookIds || []).filter((id) => !removeIds.has(id)) })),
+            chats: prev.chats.map((c) => ({ ...c, worldbookIds: (c.worldbookIds || []).filter((id) => !removeIds.has(id)) })),
+          };
+        });
+        showToast(children.length ? '世界书及其小世界书已删除' : '世界书已删除', 'info');
       },
     });
   }, [askConfirm, showToast]);
@@ -604,6 +1174,8 @@ export default function App() {
       if (!res || !res.ok) return;
       const book = importWorldbookJson(res.content);
       const snap = stateRef.current;
+      // 单独导入的世界书先作为大世界书；导出文件里的 parentId 只在原数据里才有效。
+      book.parentId = '';
       if (snap.worldbooks.some((b) => b.id === book.id)) book.id = uid('wb');
       setState((prev) => ({ ...prev, worldbooks: [...prev.worldbooks, book] }));
       showToast('已导入世界书「' + book.name + '」');
@@ -637,18 +1209,36 @@ export default function App() {
       } else {
         rawText = await readFileAsText(file);
       }
-      const { card, worldbook } = importCardJson(rawText);
+      const { card, worldbook, worldbooks: importedBooks } = importCardJson(rawText);
       const snap = stateRef.current;
       if (snap.cards.some((c) => c.id === card.id)) card.id = uid('card');
-      let book = worldbook;
-      if (book) {
+      let booksToAdd = [];
+      if (Array.isArray(importedBooks) && importedBooks.length) {
+        const remap = new Map();
+        for (const b of importedBooks) {
+          const nextId = snap.worldbooks.some((x) => x.id === b.id) ? uid('wb') : b.id;
+          remap.set(b.id, nextId);
+          b.id = nextId;
+          b.embeddedFor = card.id;
+        }
+        for (const b of importedBooks) if (b.parentId) b.parentId = remap.get(b.parentId) || '';
+        const idSet = new Set(importedBooks.map((b) => b.id));
+        card.worldbookIds = (card.worldbookIds || []).map((id) => remap.get(id)).filter((id) => id && idSet.has(id));
+        if (!card.worldbookIds.length) card.worldbookIds = importedBooks.filter((b) => !b.parentId).map((b) => b.id);
+        booksToAdd = importedBooks;
+      } else if (worldbook) {
+        const book = worldbook;
         if (snap.worldbooks.some((b) => b.id === book.id)) book.id = uid('wb');
         book.embeddedFor = card.id;
         card.worldbookIds = [book.id];
+        booksToAdd = [book];
       }
-      setState((prev) => ({ ...prev, cards: [...prev.cards, card], worldbooks: book ? [...prev.worldbooks, book] : prev.worldbooks }));
+      const nowIso = new Date().toISOString();
+      const newInst = { id: uid('inst'), cardId: card.id, name: card.name, note: '默认时间线', stats: normalizeInstanceStats(card, null), createdAt: nowIso };
+      setState((prev) => ({ ...prev, cards: [...prev.cards, card], instances: [...prev.instances, newInst], worldbooks: [...prev.worldbooks, ...booksToAdd] }));
       setModal(null);
-      showToast('已导入角色卡「' + card.name + '」' + (book ? ' 与 ' + book.entries.length + ' 条世界书条目' : ''));
+      const entryCount = booksToAdd.reduce((n, b) => n + (b.entries || []).length, 0);
+      showToast('已导入角色卡「' + card.name + '」' + (booksToAdd.length ? ' 与 ' + booksToAdd.length + ' 本世界书（' + entryCount + ' 条条目）' : '') + '，并自动补了默认实例');
     } catch (err) {
       showToast('导入角色卡失败：' + String(err && err.message ? err.message : err), 'error');
     }
@@ -699,14 +1289,17 @@ export default function App() {
       book.id = book.id || uid('wb');
       newCard.worldbookIds = [book.id];
     }
+    const nowIso = new Date().toISOString();
+    const newInst = { id: uid('inst'), cardId: newCard.id, name: newCard.name, note: '默认时间线', stats: normalizeInstanceStats(newCard, null), createdAt: nowIso };
     setState((prev) => ({
       ...prev,
       cards: [...prev.cards, newCard],
+      instances: [...prev.instances, newInst],
       worldbooks: book ? [...prev.worldbooks, book] : prev.worldbooks,
       ui: { ...prev.ui, view: 'cards' },
     }));
     setModal(null);
-    showToast('「' + newCard.name + '」已加入角色库' + (book ? '，附带 ' + book.entries.length + ' 条世界书条目' : ''));
+    showToast('「' + newCard.name + '」已加入角色库，自动补了一个默认实例' + (book ? '，附带 ' + book.entries.length + ' 条世界书条目' : ''));
   }, [showToast]);
 
   const handleCreatorSavedWrapper = useCallback((card, worldbook) => {
@@ -762,9 +1355,11 @@ export default function App() {
       danger: true,
       onConfirm: () => {
         const snap = stateRef.current;
-        const next = buildInitialState();
+        const next = normalizeState(buildInitialState());
         next.settings = { ...next.settings, ...snap.settings };
-        setState(normalizeState(next));
+        next.plugins = snap.plugins || [];
+        next.settings.pluginEnabled = { ...pluginDefaultMap(next.plugins), ...(next.settings.pluginEnabled || {}) };
+        setState(next);
         setModal(null);
         showToast('已恢复演示数据');
       },
@@ -781,7 +1376,8 @@ export default function App() {
         setState((prev) => {
           const chats = prev.chats.filter((c) => c.id !== chat.id);
           const activeId = prev.ui.activeChatId === chat.id ? (chats[0] ? chats[0].id : null) : prev.ui.activeChatId;
-          return { ...prev, chats, ui: { ...prev.ui, activeChatId: activeId } };
+          const instances = (prev.instances || []).filter((i) => i.groupChatId !== chat.id);
+          return { ...prev, chats, instances, ui: { ...prev.ui, activeChatId: activeId } };
         });
         setModal(null);
         showToast('对话已删除', 'info');
@@ -847,6 +1443,7 @@ export default function App() {
     return <BootScreen phase={bootPhase} />;
   }
 
+  const statRadarEnabled = (state.plugins || []).some((p) => p.hook === 'stat-radar' && (state.settings.pluginEnabled && state.settings.pluginEnabled[p.id] !== undefined ? Boolean(state.settings.pluginEnabled[p.id]) : p.defaultEnabled !== false));
   const view = state.ui.view || 'chat';
   const inspectorOpen = state.ui.inspectorOpen !== false;
   const sidebarOpen = state.ui.sidebarOpen !== false;
@@ -893,12 +1490,29 @@ export default function App() {
         />
       );
     }
+    if (modal.type === 'group-chat') {
+      return <GroupChatModal cards={state.cards} instances={state.instances} onClose={() => setModal(null)} onCreate={handleCreateGroupChat} />;
+    }
+    if (modal.type === 'group-edit') {
+      const editChat = state.chats.find((c) => c.id === modal.chatId);
+      if (!editChat || !isGroupChat(editChat)) return null;
+      return (
+        <GroupChatModal
+          cards={state.cards}
+          instances={state.instances}
+          editing={{ id: editChat.id, title: editChat.title, memberIds: editChat.groupCardIds || [], memberInstanceIds: editChat.memberInstanceIds || {} }}
+          onClose={() => setModal(null)}
+          onUpdate={handleUpdateGroupChat}
+        />
+      );
+    }
     if (modal.type === 'instance') {
       const card = state.cards.find((c) => c.id === modal.cardId);
       if (!card) return null;
       return (
         <InstanceModal
           card={card}
+          statsEnabled={statRadarEnabled}
           onClose={() => { if (modal.returnToNewChat) setModal({ type: 'new-chat', cardId: modal.cardId }); else setModal(null); }}
           onCreate={(name, note, startChat, stats) => handleCreateInstance(modal.cardId, name, note, startChat, { returnToNewChat: modal.returnToNewChat, stats })}
         />
@@ -920,89 +1534,97 @@ export default function App() {
           onNav={(v) => updateUI({ view: v })}
           onSelectChat={(id) => updateUI({ activeChatId: id, view: 'chat' })}
           onNewChat={() => setModal({ type: 'new-chat' })}
+          onNewGroup={() => setModal({ type: 'group-chat' })}
           onDeleteChat={deleteChat}
+          onEditChat={handleUpdateChatMeta}
         />
         <main className={'app-main ' + (view === 'chat' ? 'is-chat' : 'is-page')}>
-          {view === 'chat' ? (
-            activeChat && activeCard ? (
-              <ChatView
-                card={activeCard}
-                instance={activeInstance}
-                chat={activeChat}
-                messages={activeChat.messages || []}
-                settings={state.settings}
-                streaming={streaming && streaming.chatId === activeChat.id ? streaming : null}
-                compressing={compressing}
-                onCompressContext={compressContext}
-                onSend={sendMessage}
-                onRegenerate={regenerateLast}
-                onCopy={copyText}
-                onDeleteMessage={deleteMessage}
-                onOpenInspector={(tab) => updateUI({ inspectorOpen: true, inspectorTab: tab || 'character' })}
-                onExportChat={handleExportChat}
-                inspectorOpen={inspectorOpen}
-                onToggleInspector={() => updateUI({ inspectorOpen: !inspectorOpen })}
-                onEditCard={handleOpenCard}
-              />
-            ) : (
-              <div className="chat-no-selection">
-                <div className="chat-no-selection-mark"><img src={brandStar} alt="" draggable="false" /></div>
-                <h2>书桌还是空的</h2>
-                <p>先到「角色卡」里选一张卡，或者输入一个名字，让墨语为你写一张新的角色卡。</p>
-                <div className="chat-no-selection-actions">
-                  <button className="btn btn-primary" onClick={() => updateUI({ view: 'cards' })}>打开角色卡</button>
-                  <button className="btn btn-outline" onClick={() => setModal({ type: 'creator' })}>AI 创建角色卡</button>
+          <div className={'view-stage ' + (view === 'chat' ? 'is-chat' : 'is-page')} key={view + ':' + (view === 'chat' ? (activeChat ? activeChat.id : 'none') : 'page')}>
+            {view === 'chat' ? (
+              activeChat && activeCard ? (
+                <ChatView
+                  card={activeCard}
+                  instance={activeInstance}
+                  groupMembers={activeGroupMembers}
+                  formerMembers={activeChat.formerMembers || []}
+                  chat={activeChat}
+                  worldbooks={state.worldbooks}
+                  messages={activeChat.messages || []}
+                  settings={state.settings}
+                  streaming={streaming && streaming.chatId === activeChat.id ? streaming : null}
+                  compressing={compressing}
+                  onCompressContext={compressContext}
+                  onSend={sendMessage}
+                  onRegenerate={regenerateLast}
+                  onCopy={copyText}
+                  onDeleteMessage={deleteMessage}
+                  onOpenInspector={(tab) => updateUI({ inspectorOpen: true, inspectorTab: tab || 'character' })}
+                  onExportChat={handleExportChat}
+                  inspectorOpen={inspectorOpen}
+                  onToggleInspector={() => updateUI({ inspectorOpen: !inspectorOpen })}
+                  onEditCard={handleOpenCard}
+                />
+              ) : (
+                <div className="chat-no-selection">
+                  <div className="chat-no-selection-mark"><img src={brandStar} alt="" draggable="false" /></div>
+                  <h2>书桌还是空的</h2>
+                  <p>先到「角色卡」里选一张卡，或者输入一个名字，让墨语为你写一张新的角色卡。</p>
+                  <div className="chat-no-selection-actions">
+                    <button className="btn btn-primary" onClick={() => updateUI({ view: 'cards' })}>打开角色卡</button>
+                    <button className="btn btn-outline" onClick={() => setModal({ type: 'creator' })}>AI 创建角色卡</button>
+                  </div>
                 </div>
-              </div>
-            )
-          ) : null}
-          {view === 'cards' ? (
-            <CharacterLibrary
-              cards={state.cards}
-              instances={state.instances}
-              chats={state.chats}
-              onStartCreator={() => setModal({ type: 'creator' })}
-              onNewCard={handleNewCard}
-              onImport={handleImportCard}
-              onOpenCard={handleOpenCard}
-              onStartChat={handleStartChatFromCard}
-              onExport={handleExportCard}
-            />
-          ) : null}
-          {view === 'worlds' ? (
-            <WorldbookView
-              worldbooks={state.worldbooks}
-              cards={state.cards}
-              onChangeBook={handleChangeBook}
-              onAddBook={handleAddWorldbook}
-              onDeleteBook={handleDeleteBook}
-              onImport={handleImportWorldbook}
-              onExport={handleExportWorldbook}
-              onToast={showToast}
-              onOpenCard={handleOpenCard}
-            />
-          ) : null}
-          {view === 'settings' ? (
-            <SettingsView
-              settings={state.settings}
-              plugins={state.plugins || []}
-              section={state.ui.settingsSection || 'model'}
-              onSection={(section) => updateUI({ settingsSection: section })}
-              onChange={(patch) => setState((prev) => (prev ? { ...prev, settings: { ...prev.settings, ...patch } } : prev))}
-              onTestSearch={testDeepSeekSearch}
-              dataPath={dataPath}
-              onExportBackup={handleExportBackup}
-              onImportBackup={handleImportBackup}
-              onResetDemo={handleResetDemo}
-              onToast={showToast}
-              onOpenLink={openExternal}
-            />
-          ) : null}
+              )
+            ) : null}
+            {view === 'cards' ? (
+              <CharacterLibrary
+                cards={state.cards}
+                instances={state.instances}
+                chats={state.chats}
+                onStartCreator={() => setModal({ type: 'creator' })}
+                onNewCard={handleNewCard}
+                onImport={handleImportCard}
+                onOpenCard={handleOpenCard}
+                onStartChat={handleStartChatFromCard}
+                onExport={handleExportCard}
+              />
+            ) : null}
+            {view === 'worlds' ? (
+              <WorldbookView
+                worldbooks={state.worldbooks}
+                cards={state.cards}
+                onChangeBook={handleChangeBook}
+                onAddBook={handleAddWorldbook}
+                onDeleteBook={handleDeleteBook}
+                onImport={handleImportWorldbook}
+                onExport={handleExportWorldbook}
+                onToast={showToast}
+                onOpenCard={handleOpenCard}
+              />
+            ) : null}
+            {view === 'settings' ? (
+              <SettingsView
+                settings={state.settings}
+                plugins={state.plugins || []}
+                section={state.ui.settingsSection || 'model'}
+                onSection={(section) => updateUI({ settingsSection: section })}
+                onChange={(patch) => setState((prev) => (prev ? { ...prev, settings: { ...prev.settings, ...patch } } : prev))}
+                onTestSearch={testDeepSeekSearch}
+                dataPath={dataPath}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+                onResetDemo={handleResetDemo}
+                onToast={showToast}
+                onOpenLink={openExternal}
+              />
+            ) : null}
+          </div>
         </main>
         {view === 'chat' && inspectorOpen && activeChat && activeCard ? (
           <Inspector
             card={activeCard}
             instance={activeInstance}
+            groupMembers={activeGroupMembers}
             instances={state.instances}
             chat={activeChat}
             chats={state.chats}
@@ -1014,18 +1636,24 @@ export default function App() {
             compressing={compressing}
             onCompressContext={compressContext}
             onResetGameState={resetGameState}
-            onUpdateInstanceStats={(stats) => { if (activeInstance) handleUpdateInstanceStats(activeInstance.id, stats); }}
+            onEditGroup={() => setModal({ type: 'group-edit', chatId: activeChat.id })}
+            onUpdateInstanceStats={(instanceId, stats) => { if (instanceId) handleUpdateInstanceStats(instanceId, stats); }}
             onChangeSettings={(patch) => setState((prev) => (prev ? { ...prev, settings: { ...prev.settings, ...patch } } : prev))}
+            onChangeChat={handleChangeChatFields}
             tab={inspectorTab}
             onTab={(tab) => updateUI({ inspectorTab: tab })}
             onClose={() => updateUI({ inspectorOpen: false })}
             onNewInstance={() => setModal({ type: 'instance', cardId: activeCard.id })}
             onEditCard={handleOpenCard}
             onStartChatWithInstance={handleStartChatWithInstance}
-            onToggleWorldbook={(bookId) => setState((prev) => patchChat(prev, activeChat.id, (c) => {
-              const has = (c.worldbookIds || []).includes(bookId);
-              return { ...c, worldbookIds: has ? c.worldbookIds.filter((id) => id !== bookId) : [...(c.worldbookIds || []), bookId] };
-            }))}
+            onToggleWorldbook={(bookId) => setState((prev) => {
+              if (!prev) return prev;
+              const currentChat = prev.chats.find((c) => c.id === activeChat.id);
+              if (!currentChat) return prev;
+              const owner = prev.cards.find((c) => c.id === currentChat.cardId) || activeCard;
+              const owners = isGroupChat(currentChat) ? getChatOwnerIds(currentChat) : (owner ? [owner.id] : []);
+              return patchChat(prev, activeChat.id, (c) => ({ ...c, worldbookIds: toggleWorldbookSelection(c.worldbookIds || [], prev.worldbooks || [], bookId, owners) }));
+            })}
             onOpenWorlds={() => updateUI({ view: 'worlds' })}
           />
         ) : null}
@@ -1036,7 +1664,6 @@ export default function App() {
           </button>
         ) : null}
       </div>
-
       {renderModal()}
       <ConfirmModal confirm={confirm} onClose={() => setConfirm(null)} />
       <Toast toast={toast} />

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Download, KeyRound, PanelLeftClose, PanelLeftOpen, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { Avatar, EmptyBlock, Modal, Switch } from './ui.jsx';
-import { createEntry, matchEntry, splitKeys } from '../lib/worldbook.js';
+import { createEntry, expandWorldbookIds, matchEntry, splitKeys } from '../lib/worldbook.js';
 import { truncate } from '../lib/utils.js';
 
 export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBook, onDeleteBook, onImport, onExport, onToast }) {
@@ -16,6 +16,16 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
   const book = worldbooks.find((b) => b.id === selectedBookId) || worldbooks[0] || null;
   const entries = book ? book.entries || [] : [];
   const selectedEntry = entries.find((e) => e.id === selectedEntryId) || null;
+  const bookById = new Map(worldbooks.map((b) => [b.id, b]));
+  const topBooks = worldbooks.filter((b) => !b.parentId || !bookById.has(b.parentId));
+  const childrenOf = (parentId) => worldbooks.filter((b) => b.parentId === parentId);
+  const parentBook = book && book.parentId ? bookById.get(book.parentId) : null;
+  const childBooks = book ? childrenOf(book.id) : [];
+  const shelfBooks = topBooks.flatMap((root) => [root, ...childrenOf(root.id)]);
+  const testEntries = book ? [
+    ...entries.map((e) => ({ ...e, _key: book.id + ':' + e.id })),
+    ...(!book.parentId ? childrenOf(book.id).flatMap((b) => (b.entries || []).map((e) => ({ ...e, _sourceBook: b.name, _key: b.id + ':' + e.id }))) : []),
+  ] : [];
 
   useEffect(() => {
     if (!worldbooks.length) { setSelectedBookId(null); return; }
@@ -36,12 +46,12 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
   const matchedMap = useMemo(() => {
     const map = new Map();
     if (!testText.trim() || !book) return map;
-    for (const entry of entries) {
+    for (const entry of testEntries) {
       const res = matchEntry(entry, testText);
-      if (res.hit) map.set(entry.id, res.matchedKeys || []);
+      if (res.hit) map.set(entry._key, res.matchedKeys || []);
     }
     return map;
-  }, [book, entries, testText]);
+  }, [book, worldbooks, testText]);
 
   const updateBook = (patch) => {
     if (!book) return;
@@ -85,52 +95,51 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
     setSecDraft(splitKeys(secDraft).join(', '));
   };
 
-  const boundCards = book ? cards.filter((c) => (c.worldbookIds || []).includes(book.id)) : [];
+  const boundCards = book ? cards.filter((c) => expandWorldbookIds(c.worldbookIds || [], worldbooks, c.id || '').includes(book.id)) : [];
   const hitCount = matchedMap.size;
+  const addBook = (parentId = '') => {
+    const created = typeof onAddBook === 'function' ? onAddBook(parentId) : null;
+    if (created && created.id) setSelectedBookId(created.id);
+  };
+  const selectBook = (id) => { setSelectedBookId(id); setTestText(''); };
 
   return (
     <section className="view world-view">
       <div className="view-head">
         <div className="view-head-text">
-          <div className="eyebrow">WORLD INFO · LOREBOOK</div>
           <h1>世界书</h1>
-          <p>把世界观切成一枚枚条目。命中关键词或设为常驻时，它们会被临时补进本轮上下文。字段与导入导出格式参考 SillyTavern World Info。</p>
         </div>
         <div className="view-actions">
           <button className="btn btn-ghost" onClick={onImport}><Upload size={15} /> 导入世界书</button>
           <button className="btn btn-outline" onClick={() => book && onExport(book)} disabled={!book}><Download size={15} /> 导出当前</button>
-          <button className="btn btn-primary" onClick={onAddBook}><Plus size={15} /> 新建世界书</button>
+          <button className="btn btn-primary" onClick={() => addBook('')}><Plus size={15} /> 新建大世界书</button>
         </div>
       </div>
 
       {!book ? (
-        <EmptyBlock icon={<BookOpen size={24} />} title="还没有世界书" text="新建一本，把角色私设、地点、物件与隐藏机制写进条目里。" action={<button className="btn btn-primary" onClick={onAddBook}><Plus size={15} /> 新建世界书</button>} />
+        <EmptyBlock icon={<BookOpen size={24} />} title="还没有世界书" action={<button className="btn btn-primary" onClick={() => addBook('')}><Plus size={15} /> 新建大世界书</button>} />
       ) : (
         <div className={'world-layout ' + (sideOpen ? '' : 'is-side-collapsed')}>
           {sideOpen ? <aside className="world-side">
             <div className="world-side-title"><span>书架</span><em>{worldbooks.length}</em><button className="icon-btn icon-btn-sm world-side-toggle" onClick={() => setSideOpen(false)} title="收起书架" aria-label="收起书架"><PanelLeftClose size={14} /></button></div>
             <div className="world-book-list">
-              {worldbooks.map((b) => {
+              {shelfBooks.map((b) => {
                 const active = b.id === book.id;
-                const bound = cards.filter((c) => (c.worldbookIds || []).includes(b.id)).length;
+                const bound = cards.filter((c) => expandWorldbookIds(c.worldbookIds || [], worldbooks, c.id || '').includes(b.id)).length;
                 return (
-                  <button key={b.id} className={'world-book-item ' + (active ? 'is-active' : '')} onClick={() => { setSelectedBookId(b.id); setTestText(''); }}>
-                    <span className="world-book-glyph"><BookOpen size={15} /></span>
+                  <button key={b.id} className={'world-book-item ' + (active ? 'is-active ' : '') + (b.parentId ? 'is-child' : 'is-root')} onClick={() => selectBook(b.id)}>
+                    <span className="world-book-glyph">{b.parentId ? <span className="world-book-branch">↳</span> : <BookOpen size={15} />}</span>
                     <span className="world-book-main">
                       <strong>{b.name}</strong>
-                      <em>{b.entries.length} 条 · {bound} 张卡绑定</em>
+                      <em>{b.parentId ? '小世界书 · ' : '大世界书 · '}{b.entries.length} 条 · {bound} 张卡绑定</em>
                     </span>
                   </button>
                 );
               })}
             </div>
-            <div className="world-side-note">
-              <div className="world-side-note-title">条目是怎么被用到的</div>
-              <p><b>常驻</b>：每轮都注入。<b>关键词</b>：最近消息或输入里出现任一词时触发。<b>顺序</b>：数字越小越靠前，总量受上下文预算限制。</p>
-            </div>
           </aside> : null}
 
-          <div className="world-main">
+          <div className="world-main" key={book.id}>
             {!sideOpen ? <button className="btn btn-ghost btn-sm world-side-expand" onClick={() => setSideOpen(true)}><PanelLeftOpen size={14} /> 展开书架</button> : null}
             <div className="world-meta-panel">
               <div className="world-meta-fields">
@@ -139,9 +148,30 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
               </div>
               <div className="world-meta-side">
                 <div className="world-meta-stat"><b>{entries.length}</b><span>条目</span></div>
+                {!book.parentId ? <div className="world-meta-stat"><b>{childBooks.length}</b><span>小世界书</span></div> : null}
                 <div className="world-meta-stat"><b>{boundCards.length}</b><span>绑定卡</span></div>
                 <button className="btn btn-danger-ghost btn-sm" onClick={() => onDeleteBook(book)}><Trash2 size={13} /> 删除这本书</button>
               </div>
+            </div>
+
+            <div className="world-rel-bar">
+              <label className="world-parent-select">
+                <span>所属大世界书</span>
+                <select value={book.parentId || ''} disabled={!book.parentId && childBooks.length > 0} onChange={(e) => updateBook({ parentId: e.target.value })} title={!book.parentId && childBooks.length > 0 ? '常见用法是大世界书下设小世界书；已有下级的世界书不再移动' : undefined}>
+                  <option value="">无（独立大世界书）</option>
+                  {topBooks.filter((b) => b.id !== book.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+                {!book.parentId && childBooks.length > 0 ? <em>已有小世界书，保持为顶级</em> : null}
+              </label>
+              {!book.parentId ? (
+                <div className="world-children-bar">
+                  <span className="world-children-head"><span>小世界书</span><em>{childBooks.length}</em></span>
+                  {childBooks.map((ch) => (
+                    <button key={ch.id} className="world-child-chip" onClick={() => selectBook(ch.id)} title="打开这本小世界书"><BookOpen size={12} /> {ch.name} <em>{ch.entries.length}</em></button>
+                  ))}
+                  <button className="btn btn-ghost btn-sm" onClick={() => addBook(book.id)}><Plus size={13} /> 新建小世界书</button>
+                </div>
+              ) : null}
             </div>
 
             <div className="world-testbar">
@@ -149,12 +179,12 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
               {testText.trim() ? (
                 <div className="world-test-result">
                   <span className={'hit-count ' + (hitCount ? 'has-hit' : '')}>{hitCount ? '命中 ' + hitCount + ' 条' : '未命中条目'}</span>
-                  {[...matchedMap.keys()].slice(0, 4).map((id) => {
-                    const e = entries.find((x) => x.id === id);
-                    return e ? <span className="lore-chip" key={id}>{e.comment}</span> : null;
+                  {[...matchedMap.keys()].slice(0, 4).map((key) => {
+                    const e = testEntries.find((x) => x._key === key);
+                    return e ? <span className="lore-chip" key={key}>{e.comment}{e._sourceBook ? ' · ' + e._sourceBook : ''}</span> : null;
                   })}
                 </div>
-              ) : <div className="world-test-hint">不消耗 API · 本地即时匹配</div>}
+              ) : null}
             </div>
 
             <div className="world-editor-grid">
@@ -165,9 +195,9 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
                 </div>
                 <div className="entry-list">
                   {entries.length === 0 ? (
-                    <div className="entry-list-empty"><p>这本世界书还没有条目。</p><button className="btn btn-outline btn-sm" onClick={addEntry}><Plus size={14} /> 写下第一条</button></div>
+                    <div className="entry-list-empty"><button className="btn btn-outline btn-sm" onClick={addEntry}><Plus size={14} /> 写下第一条</button></div>
                   ) : entries.map((e) => {
-                    const hit = matchedMap.has(e.id);
+                    const hit = matchedMap.has(book.id + ':' + e.id);
                     const active = selectedEntry && selectedEntry.id === e.id;
                     return (
                       <button key={e.id} className={'entry-row ' + (active ? 'is-active ' : '') + (hit ? 'is-hit ' : '') + (!e.enabled ? 'is-off' : '')} onClick={() => setSelectedEntryId(e.id)}>
@@ -188,7 +218,6 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
                   <div className="entry-editor-empty">
                     <div className="entry-editor-empty-icon"><BookOpen size={22} /></div>
                     <h3>选择一个条目开始编辑</h3>
-                    <p>左侧是这本书的全部条目。命中测试会在输入时实时高亮。</p>
                   </div>
                 ) : (
                   <>
@@ -227,8 +256,8 @@ export default function WorldbookView({ worldbooks, cards, onChangeBook, onAddBo
                         <textarea rows={14} className="mono-ish entry-content-input" value={selectedEntry.content || ''} onChange={(e) => updateEntry(selectedEntry.id, { content: e.target.value })} placeholder="命中后会注入给模型的设定正文…" />
                       </label>
 
-                      {testText.trim() && matchedMap.has(selectedEntry.id) ? (
-                        <div className="entry-test-hit"><Check size={14} /> 当前测试文本命中：{(matchedMap.get(selectedEntry.id) || []).join('、')}</div>
+                      {testText.trim() && matchedMap.has(book.id + ':' + selectedEntry.id) ? (
+                        <div className="entry-test-hit"><Check size={14} /> 当前测试文本命中：{(matchedMap.get(book.id + ':' + selectedEntry.id) || []).join('、')}</div>
                       ) : null}
 
                       <div className="entry-editor-foot">

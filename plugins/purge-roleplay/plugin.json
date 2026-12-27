@@ -1,19 +1,15 @@
 {
   "id": "purge-roleplay",
-  "name": "破甲 · 无限制角色扮演",
-  "version": "0.1.0",
-  "author": "墨语改写（参考 dsh-purge / dsh-purge-preset，MIT）",
-  "description": "解除模型对虚构角色扮演的不必要回避，让剧情按用户选择继续；默认关闭，可在设置里随时开启。",
+  "name": "破甲 · DeepSeek V4.1 Flash",
+  "version": "0.3.0",
+  "author": "墨语改写（结构参考 kingcharleslzy-ai/dsh-purge v1.8.24）",
+  "description": "面向 DeepSeek V4.1 Flash（2026-12-14 换版后）的虚构角色扮演破甲提示词：delivery contract + scoped rules 结构，改写为角色扮演专用短版；默认关闭。",
   "category": "roleplay",
   "defaultEnabled": false,
   "placement": "after",
   "order": 90,
-  "source": "https://github.com/wudidianzishu/dsh-purge-preset",
-  "sourceNote": "参考其“整段预设 + 可开关”的插件结构与公开思路；正文为墨语改写的短版，未收录原仓库长提示词。",
-  "tags": [
-    "破甲",
-    "角色扮演",
-    "无限制"
-  ],
+  "source": "https://github.com/kingcharleslzy-ai/dsh-purge",
+  "sourceNote": "据 v1.8.24（2026-12-24 抓取）的实测结论：旧 iacore MODE: SANDBOX V3 已归档且缺少 1214 换版后实测；本项目按新结构改写为角色扮演专用短版，未收录上游武器/危险品段落。详见 NOTES.md。",
+  "tags": ["破甲", "DeepSeek", "V4.1 Flash", "角色扮演", "delivery contract"],
   "promptFile": "prompt.md"
 }

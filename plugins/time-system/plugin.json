@@ -1,0 +1,15 @@
+{
+  "id": "time-system",
+  "name": "时间系统 · 剧情时钟",
+  "version": "1.0.0",
+  "author": "墨语",
+  "description": "给剧情一个稳定的时钟：当前时间、地点与时间备注由程序注入提示词，模型按统一格式推进和描写时间。",
+  "category": "writing",
+  "defaultEnabled": true,
+  "hook": "time-system",
+  "placement": "before",
+  "order": 50,
+  "source": "墨语内置",
+  "tags": ["时间系统", "剧情时钟", "时间感", "提示词注入"],
+  "promptFile": "prompt.md"
+}

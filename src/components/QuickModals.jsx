@@ -8,11 +8,11 @@ export function NewChatModal({ cards, instances, chats, initialCardId, initialIn
   const [selectedCardId, setSelectedCardId] = useState(initialCardId && cards.some((c) => c.id === initialCardId) ? initialCardId : (cards[0] ? cards[0].id : null));
   const [selectedInstanceId, setSelectedInstanceId] = useState(initialInstanceId || null);
   const card = cards.find((c) => c.id === selectedCardId) || null;
-  const cardInstances = instances.filter((i) => i.cardId === selectedCardId);
+  const cardInstances = instances.filter((i) => i.cardId === selectedCardId && !i.groupChatId);
   const chatCount = (id) => chats.filter((c) => c.instanceId === id).length;
 
   useEffect(() => {
-    const list = instances.filter((i) => i.cardId === selectedCardId);
+    const list = instances.filter((i) => i.cardId === selectedCardId && !i.groupChatId);
     if (selectedInstanceId && list.some((i) => i.id === selectedInstanceId)) return;
     setSelectedInstanceId(list[0] ? list[0].id : null);
   }, [selectedCardId, instances]);
@@ -25,7 +25,9 @@ export function NewChatModal({ cards, instances, chats, initialCardId, initialIn
           <h2>开始新的对话</h2>
           <p className="modal-sub">先选一张角色卡，再选它的一个角色实例。对话属于实例，每个实例可以拥有多段互不覆盖的对话。</p>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="关闭"><X size={18} /></button>
+        <div className="modal-head-actions">
+          <button className="icon-btn" onClick={onClose} aria-label="关闭"><X size={18} /></button>
+        </div>
       </div>
       <div className="modal-body newchat-body">
         <div className="newchat-cards">
@@ -82,7 +84,7 @@ export function NewChatModal({ cards, instances, chats, initialCardId, initialIn
   );
 }
 
-export function InstanceModal({ card, onClose, onCreate }) {
+export function InstanceModal({ card, onClose, onCreate, statsEnabled = true }) {
   const [name, setName] = useState(card ? card.name : '');
   const [note, setNote] = useState('');
   const [stats, setStats] = useState(() => normalizeInstanceStats(card, null));
@@ -112,10 +114,10 @@ export function InstanceModal({ card, onClose, onCreate }) {
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} placeholder="例如：爱如往昔 · 满月前夜" />
         </label>
         <label className="form-field">
-          <span className="form-label">备注 <em>可选</em></span>
+          <span className="form-label">时间线 / 关系备注 <em>直接写入提示词</em></span>
           <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：满月前夜，压制值更低，训练员已经知道她的另一面。" />
         </label>
-        <InstanceStatsFields card={card} stats={stats} onChange={setStats} hint="只影响这个实例。之后新建的对话会从这里的初始值开始。" />
+        {statsEnabled ? <InstanceStatsFields card={card} stats={stats} onChange={setStats} hint="只影响这个实例。之后新建的对话会从这里的初始值开始。" /> : null}
         <label className="check-row">
           <input type="checkbox" checked={startChat} onChange={(e) => setStartChat(e.target.checked)} />
           <span>创建后立即用这个实例开始一段新对话</span>

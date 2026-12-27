@@ -16,7 +16,7 @@
 | 圆角/阴影 | `--radius: 18px`，柔和多层阴影 `--shadow-sm/md/lg`，整体扁平、低对比阴影 |
 | 纹理 | 仅 `.app-main::before` 一层内联 SVG `feTurbulence` 噪点（opacity 0.24，multiply），侧栏有 7px 点阵 |
 | 图标 | 全站 `lucide-react` 线性图标（TitleBar 的窗口按钮、Sidebar 的 对话/角色卡/世界书/设置、ChatView、世界书、设置等） |
-| 品牌资产 | `src/assets/brand-star.png`、`brand-star-dark/light.png`、`airu-emblem.svg`（头像徽记/启动页），App 内已有头像用首字/渐变生成 |
+| 品牌资产 | `src/assets/brand-star.png`、`brand-star-dark/light.png`（启动页/标题栏）；角色头像由用户自行上传，默认仅用主题色+首字占位 |
 
 主要组件与类名锚点：
 

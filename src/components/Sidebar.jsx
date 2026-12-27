@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { MessageSquare, IdCard, BookOpen, Settings, Plus, Trash2, Sparkles, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Archive, ArchiveRestore, Folder, Check, X, Search, Users } from 'lucide-react';
+import { MessageSquare, IdCard, BookOpen, Settings, Plus, Trash2, Sparkles, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Archive, ArchiveRestore, Folder, Check, X, Search, Users, Pencil } from 'lucide-react';
 import { Avatar } from './ui.jsx';
 import { truncate, formatRelative } from '../lib/utils.js';
+import { chatDisplayTitle } from '../lib/chatTitle.js';
 import brandStar from '../assets/brand-star.png';
 
 const NAV = [
@@ -15,6 +16,8 @@ export default function Sidebar({ state, view, activeChatId, onNav, onSelectChat
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [groupEditId, setGroupEditId] = useState(null);
   const [groupDraft, setGroupDraft] = useState('');
+  const [renameId, setRenameId] = useState(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [query, setQuery] = useState('');
   const cards = new Map((state.cards || []).map((c) => [c.id, c]));
   const instances = new Map((state.instances || []).map((i) => [i.id, i]));
@@ -41,6 +44,12 @@ export default function Sidebar({ state, view, activeChatId, onNav, onSelectChat
     editChat(chat.id, { group: groupDraft.trim() });
     setGroupEditId(null);
   };
+  const saveTitle = (chat) => {
+    const next = renameDraft.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!next) return;
+    editChat(chat.id, { title: next, titleCustom: true, titleAuto: false });
+    setRenameId(null);
+  };
 
   const renderChat = (chat) => {
     const card = cards.get(chat.cardId);
@@ -48,6 +57,7 @@ export default function Sidebar({ state, view, activeChatId, onNav, onSelectChat
     const active = view === 'chat' && chat.id === activeChatId;
     const last = chat.messages && chat.messages.length ? chat.messages[chat.messages.length - 1] : null;
     const preview = last ? truncate(String(last.content || '').replace(/[#*_>]/g, '').replace(/\\[^\\]]*\\[[^\\]]*\\]\\([^)]*\\)/g, ''), 34) : '';
+    const displayName = chatDisplayTitle(chat, instance, card);
     return (
       <div key={chat.id}>
         <div className={'chat-item ' + (active ? 'is-active ' : '') + (chat.pinned ? 'is-pinned ' : '') + (chat.archived ? 'is-archived' : '')} data-chat-id={chat.id} onClick={() => onSelectChat(chat.id)} role="button" tabIndex={collapsed ? -1 : 0} onKeyDown={(e) => { if (e.key === 'Enter') onSelectChat(chat.id); }}>
@@ -55,18 +65,26 @@ export default function Sidebar({ state, view, activeChatId, onNav, onSelectChat
           <div className="chat-item-main">
             <div className="chat-item-top">
               {chat.groupCardIds && chat.groupCardIds.length > 1 ? <span className="chat-group-tag">群</span> : null}
-              <span className="chat-item-name">{chat.groupCardIds && chat.groupCardIds.length > 1 ? chat.title : (instance?.name || card?.name || '未知角色')}</span>
+              <span className="chat-item-name">{displayName}</span>
               <span className="chat-item-time">{formatRelative(chat.updatedAt)}</span>
             </div>
             {preview ? <div className="chat-item-sub">{preview}</div> : null}
           </div>
           <div className="chat-item-actions" onClick={(e) => e.stopPropagation()}>
+            <button className="chat-item-del" title="重命名对话" aria-label="重命名对话" onClick={() => { setGroupEditId(null); setRenameId(renameId === chat.id ? null : chat.id); setRenameDraft(displayName); }}><Pencil size={13} /></button>
             <button className="chat-item-del" title={chat.pinned ? '取消置顶' : '置顶'} aria-label={chat.pinned ? '取消置顶' : '置顶'} onClick={() => editChat(chat.id, { pinned: !chat.pinned })}>{chat.pinned ? <PinOff size={13} /> : <Pin size={13} />}</button>
             <button className="chat-item-del" title="分组" aria-label="分组" onClick={() => { setGroupEditId(groupEditId === chat.id ? null : chat.id); setGroupDraft(chat.group || ''); }}><Folder size={13} /></button>
             <button className="chat-item-del" title={chat.archived ? '取消归档' : '归档'} aria-label={chat.archived ? '取消归档' : '归档'} onClick={() => editChat(chat.id, { archived: !chat.archived })}>{chat.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}</button>
             <button className="chat-item-del" title="删除对话" aria-label="删除对话" onClick={() => onDeleteChat(chat)}><Trash2 size={13} /></button>
           </div>
         </div>
+        {renameId === chat.id ? (
+          <div className="chat-group-edit chat-rename-edit" onClick={(e) => e.stopPropagation()}>
+            <input autoFocus value={renameDraft} maxLength={60} onChange={(e) => setRenameDraft(e.target.value)} placeholder="对话名称" onKeyDown={(e) => { if (e.key === 'Enter') saveTitle(chat); if (e.key === 'Escape') setRenameId(null); }} />
+            <button title="保存名称" aria-label="保存名称" onClick={() => saveTitle(chat)}><Check size={13} /></button>
+            <button title="取消" aria-label="取消" onClick={() => setRenameId(null)}><X size={13} /></button>
+          </div>
+        ) : null}
         {groupEditId === chat.id ? (
           <div className="chat-group-edit" onClick={(e) => e.stopPropagation()}>
             <input autoFocus value={groupDraft} onChange={(e) => setGroupDraft(e.target.value)} placeholder="分组名（留空为未分组）" onKeyDown={(e) => { if (e.key === 'Enter') saveGroup(chat); if (e.key === 'Escape') setGroupEditId(null); }} />

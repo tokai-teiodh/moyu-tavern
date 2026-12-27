@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Layers, MessageSquarePlus, Plus, X } from 'lucide-react';
 import { Avatar, Modal } from './ui.jsx';
 import InstanceStatsFields from './InstanceStatsFields.jsx';
@@ -7,6 +7,8 @@ import { normalizeInstanceStats } from '../lib/instanceStats.js';
 export function NewChatModal({ cards, instances, chats, initialCardId, initialInstanceId, onClose, onStart, onNewInstance }) {
   const [selectedCardId, setSelectedCardId] = useState(initialCardId && cards.some((c) => c.id === initialCardId) ? initialCardId : (cards[0] ? cards[0].id : null));
   const [selectedInstanceId, setSelectedInstanceId] = useState(initialInstanceId || null);
+  const listRef = useRef(null);
+  const wheelAtRef = useRef(0);
   const card = cards.find((c) => c.id === selectedCardId) || null;
   const cardInstances = instances.filter((i) => i.cardId === selectedCardId && !i.groupChatId);
   const chatCount = (id) => chats.filter((c) => c.instanceId === id).length;
@@ -16,6 +18,38 @@ export function NewChatModal({ cards, instances, chats, initialCardId, initialIn
     if (selectedInstanceId && list.some((i) => i.id === selectedInstanceId)) return;
     setSelectedInstanceId(list[0] ? list[0].id : null);
   }, [selectedCardId, instances]);
+
+  // 滚轮上下切换角色卡选中项；选中项贴边时自动滚动列表。
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      if (!cards.length) return;
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (!delta) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - wheelAtRef.current < 90) return;
+      wheelAtRef.current = now;
+      const idx = cards.findIndex((c) => c.id === selectedCardId);
+      if (idx < 0) return;
+      const next = Math.max(0, Math.min(cards.length - 1, idx + (delta > 0 ? 1 : -1)));
+      if (next !== idx) setSelectedCardId(cards[next].id);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [cards, selectedCardId]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const active = el.querySelector('.newchat-card.is-active');
+    if (!active) return;
+    const lr = el.getBoundingClientRect();
+    const ar = active.getBoundingClientRect();
+    if (ar.top < lr.top) el.scrollTop -= (lr.top - ar.top) + 8;
+    else if (ar.bottom > lr.bottom) el.scrollTop += (ar.bottom - lr.bottom) + 8;
+  }, [selectedCardId]);
 
   return (
     <Modal onClose={onClose} size="modal-lg" className="newchat-modal">
@@ -32,7 +66,7 @@ export function NewChatModal({ cards, instances, chats, initialCardId, initialIn
       <div className="modal-body newchat-body">
         <div className="newchat-cards">
           <div className="newchat-col-title">角色卡 <em>{cards.length}</em></div>
-          <div className="newchat-card-list">
+          <div className="newchat-card-list" ref={listRef}>
             {cards.map((c) => {
               const active = c.id === selectedCardId;
               const n = instances.filter((i) => i.cardId === c.id).length;

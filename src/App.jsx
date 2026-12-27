@@ -644,7 +644,7 @@ export default function App() {
     const assistantMessage = { id: uid('msg'), role: 'assistant', content: '', createdAt: now, meta: { pending: true } };
     const hadMessages = (chat.messages || []).length > 0;
     // 群聊标题由群名与成员决定，不被第一条用户消息覆盖。
-    const nextTitle = (isGroupChat(chat) || hadMessages) ? chat.title : (truncate(text.replace(/\s+/g, ' '), 18) || chat.title);
+    const nextTitle = (isGroupChat(chat) || hadMessages || chat.titleCustom) ? chat.title : (truncate(text.replace(/\s+/g, ' '), 18) || chat.title);
     const chatForPrompt = { ...chat, title: nextTitle, messages: [...(chat.messages || []), userMessage] };
     setState((prev) => patchChat(prev, chat.id, (c) => ({ ...c, title: nextTitle, messages: [...(c.messages || []), userMessage, assistantMessage] })));
     streamingRef.current = true;

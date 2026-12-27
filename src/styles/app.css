@@ -695,9 +695,9 @@ img { max-width: 100%; }
 .newchat-col-title { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; font-size: 10.6px; letter-spacing: 0.08em; color: var(--muted-2); }
 .newchat-col-title em { margin-left: auto; padding: 1px 6px; border-radius: 20px; background: rgba(44, 35, 26, 0.06); font-style: normal; font-size: 10px; color: var(--muted); }
 .newchat-card-list, .newchat-inst-list { display: flex; flex-direction: column; gap: 6px; max-height: 44vh; overflow-y: auto; padding-right: 3px; }
-.newchat-card { display: flex; align-items: center; gap: 9px; padding: 9px; border-radius: 11px; border: 1px solid transparent; text-align: left; color: inherit; transition: background 0.15s, border-color 0.15s, box-shadow 0.15s; }
+.newchat-card { display: flex; align-items: center; gap: 9px; padding: 9px; border-radius: 11px; border: 1px solid transparent; text-align: left; color: inherit; transition: background 0.15s, border-color 0.15s, box-shadow 0.22s var(--ease), transform 0.22s var(--ease); will-change: transform; }
 .newchat-card:hover { background: rgba(44, 35, 26, 0.04); }
-.newchat-card.is-active { border-color: rgba(166, 59, 69, 0.2); background: rgba(255, 253, 249, 0.95); box-shadow: 0 5px 14px rgba(45, 30, 16, 0.05); color: var(--accent-700); }
+.newchat-card.is-active { position: relative; z-index: 1; transform: translateY(-3px); border-color: rgba(166, 59, 69, 0.24); background: #fffdf9; box-shadow: 0 10px 20px rgba(45, 30, 16, 0.16), 0 2px 5px rgba(45, 30, 16, 0.08); color: var(--accent-700); }
 .newchat-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .newchat-card-main strong { font-size: 12.5px; font-weight: 600; color: var(--text-soft); }
 .newchat-card-main em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-size: 10.4px; color: var(--muted); }
@@ -992,7 +992,7 @@ img { max-width: 100%; }
 .modal-head { background: transparent; }
 .summary-card { background: #fffdf9; box-shadow: none; }
 .state-hero { background: #1f4a43; box-shadow: none; }
-.world-book-item.is-active, .entry-row.is-active, .newchat-card.is-active, .mode-toggle button.is-active, .plugin-prompt pre, .prompt-preview, .md-code, .toast { box-shadow: none; }
+.world-book-item.is-active, .entry-row.is-active, .mode-toggle button.is-active, .plugin-prompt pre, .prompt-preview, .md-code, .toast { box-shadow: none; }
 .markdown-body blockquote { background: transparent; }
 .katex .fcolorbox { box-shadow: none; }
 
@@ -1282,9 +1282,13 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 .group-member-card .instance-stats-box { padding: 8px 0 0; border: none; background: transparent; }
 
 /* ── 角色卡分类堆叠（与角色卡同形同尺寸，点击展开） ─────────────── */
-.category-stacks { display: grid; grid-template-columns: repeat(auto-fill, 300px); justify-content: center; gap: 20px; align-items: start; margin-bottom: 22px; }
-.category-stack { min-width: 0; }
-.category-stack.is-open { grid-column: 1 / -1; }
+.category-stacks-wrap { margin-bottom: 22px; }
+.category-stacks { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 20px; overflow-x: auto; overflow-y: hidden; padding: 6px 2px 10px; scrollbar-width: thin; scrollbar-color: rgba(166, 59, 69, 0.28) transparent; }
+.category-stacks::-webkit-scrollbar { height: 7px; }
+.category-stacks::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(166, 59, 69, 0.24); }
+.category-stacks::-webkit-scrollbar-track { background: transparent; }
+.category-stack { flex: 0 0 300px; min-width: 0; }
+.category-open-panels { display: flex; flex-direction: column; gap: 18px; margin-top: 20px; }
 .category-stack-head { width: 300px; min-height: 420px; margin: 0 auto; cursor: pointer; user-select: none; animation: card-up-soft 0.56s cubic-bezier(0.22, 0.8, 0.24, 1) both; }
 .category-stack-head:focus-visible { outline: 2px solid rgba(166, 59, 69, 0.35); outline-offset: 2px; }
 .category-stack.is-open .category-stack-head { border-color: rgba(166, 59, 69, 0.20); }
@@ -1306,7 +1310,7 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 .category-stack-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--accent-700); white-space: nowrap; }
 .category-stack-toggle svg { transition: transform 0.28s var(--ease); }
 .category-stack.is-open .category-stack-toggle svg { transform: rotate(180deg); }
-.category-stack-body { margin: 18px auto 4px; padding: 18px 0 4px; border-top: 1px dashed var(--line-strong); animation: category-stack-open 0.32s var(--ease) both; }
+.category-stack-body { margin: 0; padding: 18px 0 4px; border-top: 1px dashed var(--line-strong); animation: category-stack-open 0.32s var(--ease) both; }
 .category-stack-body .card-grid { padding-bottom: 0; }
 .category-new-grid { margin-top: 2px; }
 .category-search-results { margin-top: 2px; }

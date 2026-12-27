@@ -10,6 +10,7 @@ import { expandWorldbookIds } from '../lib/worldbook.js';
 import { activePluginsForCard, activePluginsForCards } from '../lib/pluginCore.js';
 import StatsRadar from './StatsRadar.jsx';
 import { THINKING_EFFORTS, isDeepSeekSettings } from '../lib/thinking.js';
+import { chatDisplayTitle } from '../lib/chatTitle.js';
 
 const TABS = [
   { id: 'character', label: '角色', icon: User },
@@ -101,7 +102,7 @@ export default function Inspector({
               {!card.cover ? <div className="insp-hero-glyph">{card.glyph}</div> : null}
               <div className="insp-hero-text">
                 <div className="insp-hero-eyebrow">{isGroup ? '群聊' : '正在对话'}</div>
-                <div className="insp-hero-name">{isGroup ? chat.title : (instance?.name || card.name)}</div>
+                <div className="insp-hero-name">{chatDisplayTitle(chat, instance, card)}</div>
                 <div className="insp-hero-sub">{isGroup ? groupMembers.map((m) => m.card.name).join(' / ') : card.name + (card.subtitle ? ' · ' + card.subtitle : '')}</div>
               </div>
             </div>
@@ -209,7 +210,7 @@ export default function Inspector({
 
             <div className="insp-section">
               <div className="insp-section-title"><span>当前对话</span></div>
-              <div className="insp-kv"><span>标题</span><b>{chat.title}</b></div>
+              <div className="insp-kv"><span>标题</span><b>{chatDisplayTitle(chat, instance, card)}</b></div>
               <div className="insp-kv"><span>消息</span><b>{chat.messages.length} 条</b></div>
               <div className="insp-kv"><span>创建</span><b>{new Date(chat.createdAt).toLocaleDateString('zh-CN')}</b></div>
             </div>

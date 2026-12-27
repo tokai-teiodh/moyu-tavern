@@ -6,6 +6,7 @@ import { stripStatePatch } from '../lib/gameState.js';
 import { parseGroupMessage } from '../lib/groupChat.js';
 import { applyStatsToText, effectiveStatsFromGameState, normalizeInstanceStats } from '../lib/instanceStats.js';
 import { formatTime, truncate } from '../lib/utils.js';
+import { chatDisplayTitle } from '../lib/chatTitle.js';
 
 function openerSuggestions(card) {
   const name = String(card?.name || '');
@@ -303,7 +304,7 @@ export default function ChatView({
         <div className="chat-head-main" onClick={() => onOpenInspector('character')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpenInspector('character'); }}>
           <Avatar card={card} size={46} />
           <div className="chat-head-text">
-            <div className="chat-head-title">{chat.groupCardIds && chat.groupCardIds.length > 1 ? chat.title : (instance?.name || card?.name || '未知角色')}<span className="head-presence" /></div>
+            <div className="chat-head-title">{chatDisplayTitle(chat, instance, card)}<span className="head-presence" /></div>
             <div className="chat-head-sub">
               <span className={'head-mode ' + (isApi ? 'is-api' : '')}>{modeLabel}</span>
             </div>

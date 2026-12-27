@@ -189,6 +189,7 @@ export function normalizeState(raw) {
       instanceId,
       title: String(c.title || '未命名对话'),
       titleAuto: Boolean(c.titleAuto),
+      titleCustom: Boolean(c.titleCustom),
       pinned: Boolean(c.pinned),
       archived: Boolean(c.archived),
       group: String(c.group || ''),

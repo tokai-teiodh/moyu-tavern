@@ -51,6 +51,7 @@ export default function CharacterLibrary({ cards, instances, chats, onStartCreat
   const [query, setQuery] = useState('');
   const [expandedCategories, setExpandedCategories] = useState(() => new Set());
   const inputRef = useRef(null);
+  const stripRef = useRef(null);
   useEffect(() => {
     const focus = () => { if (inputRef.current) { inputRef.current.focus(); inputRef.current.select(); } };
     window.addEventListener('moyu-focus-card-search', focus);
@@ -81,6 +82,21 @@ export default function CharacterLibrary({ cards, instances, chats, onStartCreat
       return next;
     });
   };
+  const openGroups = categoryGroups.filter((g) => expandedCategories.has(g.name));
+  // Shift + 滚轮把套组条横向滚动；普通滚轮保持页面上下滚动。
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      if (!e.shiftKey) return;
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (!delta || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += delta;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [searching, categoryGroups.length]);
 
   const instCount = (cardId) => instances.filter((i) => i.cardId === cardId && !i.groupChatId).length;
   const chatCount = (cardId) => chats.filter((c) => c.cardId === cardId && !(c.groupCardIds && c.groupCardIds.length > 1)).length;
@@ -130,82 +146,88 @@ export default function CharacterLibrary({ cards, instances, chats, onStartCreat
       ) : (
         <>
           {categoryGroups.length > 0 ? (
-            <div className="category-stacks">
-              {categoryGroups.map((group, groupIndex) => {
-                const open = expandedCategories.has(group.name);
-                const bodyId = 'category-stack-body-' + groupIndex;
-                const preview = group.cards.slice(0, 3);
-                const front = group.cards[0];
-                const backOne = group.cards[2] || front;
-                const backTwo = group.cards[1] || front;
-                const frontTheme = (front && front.theme) || {};
-                const catFrom = frontTheme.from || '#3a1b23';
-                const catTo = frontTheme.to || '#7c2c36';
-                const catInk = frontTheme.ink || '#fff6ee';
-                const previewNames = preview.map((c) => c.name).join(' · ') + (group.cards.length > preview.length ? ' 等' : '');
-                const allNames = group.cards.map((c) => c.name).join('、');
-                return (
-                  <section
-                    key={group.name}
-                    className={'category-stack' + (open ? ' is-open' : '')}
-                    data-category={group.name}
-                  >
-                    <div
-                      className="card-tile category-stack-head"
-                      role="button"
-                      tabIndex={0}
-                      aria-expanded={open}
-                      aria-controls={bodyId}
-                      onClick={() => toggleCategory(group.name)}
-                      onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggleCategory(group.name); } }}
+            <div className="category-stacks-wrap">
+              <div className="category-stacks" ref={stripRef}>
+                {categoryGroups.map((group, groupIndex) => {
+                  const open = expandedCategories.has(group.name);
+                  const bodyId = 'category-stack-body-' + groupIndex;
+                  const preview = group.cards.slice(0, 3);
+                  const front = group.cards[0];
+                  const backOne = group.cards[2] || front;
+                  const backTwo = group.cards[1] || front;
+                  const frontTheme = (front && front.theme) || {};
+                  const catFrom = frontTheme.from || '#3a1b23';
+                  const catTo = frontTheme.to || '#7c2c36';
+                  const catInk = frontTheme.ink || '#fff6ee';
+                  const previewNames = preview.map((c) => c.name).join(' · ') + (group.cards.length > preview.length ? ' 等' : '');
+                  const allNames = group.cards.map((c) => c.name).join('、');
+                  return (
+                    <section
+                      key={group.name}
+                      className={'category-stack' + (open ? ' is-open' : '')}
+                      data-category={group.name}
                     >
-                      <div className="card-cover category-stack-cover" style={{ background: 'linear-gradient(155deg, ' + catFrom + ', ' + catTo + ')', color: catInk }}>
-                        <div className="cover-pattern" aria-hidden="true" />
-                        <div className="cover-ring cover-ring-a" aria-hidden="true" />
-                        <div className="cover-ring cover-ring-b" aria-hidden="true" />
-                        <div className="cover-top">
-                          <span className="cover-source">{open ? <FolderOpen size={12} /> : <Folder size={12} />} 角色卡分类</span>
-                          <span className="cover-count"><Layers size={12} /> {group.cards.length} 张</span>
-                        </div>
-                        <div className="category-cover-deck" aria-hidden="true">
-                          <span className="category-cover-sheet sheet-1" style={{ background: (backOne.theme && backOne.theme.to) || '#efe4d4' }} />
-                          <span className="category-cover-sheet sheet-2" style={{ background: (backTwo.theme && backTwo.theme.to) || '#f5ecdf' }} />
-                          <span className="category-cover-sheet sheet-front" style={{ background: (front.theme && front.theme.to) || '#f8f1e6', color: (front.theme && front.theme.ink) || '#26211d' }}>
-                            <Avatar card={front} size={40} />
-                          </span>
-                        </div>
-                        <div className="cover-bottom">
-                          <span className="cover-subtitle">{previewNames}</span>
-                        </div>
-                      </div>
-                      <div className="card-body">
-                        <div className="card-title-row">
-                          <h3 className="category-stack-name"><span className="category-stack-name-text">{group.name}</span></h3>
-                        </div>
-                        <p className="card-desc category-stack-names">{allNames}</p>
-                        <div className="card-foot">
-                          <div className="card-stats category-stack-count"><Layers size={13} /> {group.cards.length} 张角色卡</div>
-                          <div className="card-actions">
-                            <span className="category-stack-toggle">
-                              {open ? '收起' : '展开'}
-                              <ChevronDown size={15} />
+                      <div
+                        className="card-tile category-stack-head"
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={open}
+                        aria-controls={bodyId}
+                        onClick={() => toggleCategory(group.name)}
+                        onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggleCategory(group.name); } }}
+                      >
+                        <div className="card-cover category-stack-cover" style={{ background: 'linear-gradient(155deg, ' + catFrom + ', ' + catTo + ')', color: catInk }}>
+                          <div className="cover-pattern" aria-hidden="true" />
+                          <div className="cover-ring cover-ring-a" aria-hidden="true" />
+                          <div className="cover-ring cover-ring-b" aria-hidden="true" />
+                          <div className="cover-top">
+                            <span className="cover-source">{open ? <FolderOpen size={12} /> : <Folder size={12} />} 角色卡分类</span>
+                            <span className="cover-count"><Layers size={12} /> {group.cards.length} 张</span>
+                          </div>
+                          <div className="category-cover-deck" aria-hidden="true">
+                            <span className="category-cover-sheet sheet-1" style={{ background: (backOne.theme && backOne.theme.to) || '#efe4d4' }} />
+                            <span className="category-cover-sheet sheet-2" style={{ background: (backTwo.theme && backTwo.theme.to) || '#f5ecdf' }} />
+                            <span className="category-cover-sheet sheet-front" style={{ background: (front.theme && front.theme.to) || '#f8f1e6', color: (front.theme && front.theme.ink) || '#26211d' }}>
+                              <Avatar card={front} size={40} />
                             </span>
+                          </div>
+                          <div className="cover-bottom">
+                            <span className="cover-subtitle">{previewNames}</span>
+                          </div>
+                        </div>
+                        <div className="card-body">
+                          <div className="card-title-row">
+                            <h3 className="category-stack-name"><span className="category-stack-name-text">{group.name}</span></h3>
+                          </div>
+                          <p className="card-desc category-stack-names">{allNames}</p>
+                          <div className="card-foot">
+                            <div className="card-stats category-stack-count"><Layers size={13} /> {group.cards.length} 张角色卡</div>
+                            <div className="card-actions">
+                              <span className="category-stack-toggle">
+                                {open ? '收起' : '展开'}
+                                <ChevronDown size={15} />
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                    {open ? (
-                      <div className="category-stack-body" id={bodyId}>
-                        <div className="card-grid">
-                          {group.cards.map((card) => (
-                            <CardTile key={card.id} card={card} instCount={instCount} chatCount={chatCount} onOpenCard={onOpenCard} onStartChat={onStartChat} onExport={onExport} />
-                          ))}
-                        </div>
+                    </section>
+                  );
+                })}
+              </div>
+              {openGroups.length ? (
+                <div className="category-open-panels">
+                  {openGroups.map((group) => (
+                    <section className="category-stack-body" key={group.name} data-category={group.name} id={'category-stack-body-' + categoryGroups.indexOf(group)}>
+                      <div className="card-grid">
+                        {group.cards.map((card) => (
+                          <CardTile key={card.id} card={card} instCount={instCount} chatCount={chatCount} onOpenCard={onOpenCard} onStartChat={onStartChat} onExport={onExport} />
+                        ))}
                       </div>
-                    ) : null}
-                  </section>
-                );
-              })}
+                    </section>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
 

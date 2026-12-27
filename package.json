@@ -1,7 +1,7 @@
 {
   "name": "moyu-tavern",
   "productName": "墨语 Moyu",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-alpha.2",
   "private": true,
   "description": "墨语 — 本地优先的 AI 角色卡、世界书与多角色对话桌面酒馆。",
   "type": "module",

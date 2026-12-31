@@ -56,6 +56,8 @@ export function normalizeCard(raw, extras = {}) {
     createdAt: source.createdAt || new Date().toISOString(),
     updatedAt: source.updatedAt || new Date().toISOString(),
   };
+  if (source.favorite || d.favorite || ext.favorite) card.favorite = true;
+  if (source.pinned || d.pinned || ext.pinned) card.pinned = true;
   for (const key of STRING_FIELDS) {
     if (typeof card[key] !== 'string') card[key] = String(card[key] ?? '');
   }

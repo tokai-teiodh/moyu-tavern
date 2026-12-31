@@ -6,8 +6,39 @@ const LS_KEY = 'moyu-tavern-data-v1';
 const pluginManifestFiles = import.meta.glob('../../plugins/*/plugin.json', { eager: true, query: '?raw', import: 'default' });
 const pluginPromptFiles = import.meta.glob('../../plugins/*/prompt.md', { eager: true, query: '?raw', import: 'default' });
 const chunkListeners = new Set();
+const creatorListeners = new Set();
 
-export const isDesktop = Boolean(API);
+export const isAndroid = Boolean(API && API.platform === 'android');
+export const isDesktop = Boolean(API && !isAndroid);
+
+function emitChunkEvent(data) {
+  if (!data) return;
+  for (const listener of chunkListeners) {
+    try { listener(data); } catch { /* 忽略单个监听器异常 */ }
+  }
+}
+
+function emitCreatorEvent(data) {
+  if (!data) return;
+  for (const listener of creatorListeners) {
+    try { listener(data); } catch { /* 忽略单个监听器异常 */ }
+  }
+}
+
+if (isAndroid && typeof window !== 'undefined') {
+  window.__moyuEmit = (payload) => {
+    let data = payload;
+    if (typeof payload === 'string') { try { data = JSON.parse(payload); } catch { return; } }
+    if (data && data.__creatorProgress) emitCreatorEvent(data.data || data);
+    else emitChunkEvent(data);
+  };
+  window.__moyuCreatorProgress = (payload) => {
+    let data = payload;
+    if (typeof payload === 'string') { try { data = JSON.parse(payload); } catch { return; } }
+    emitCreatorEvent(data);
+  };
+  window.__moyuBackHandled = false;
+}
 
 let localModePromise = null;
 function isLocalMode() {
@@ -176,6 +207,7 @@ export async function openExternal(url) {
 
 export function windowControls() {
   if (API && API.window) return API.window;
+  if (isAndroid) return { minimize() {}, toggleMaximize() {}, close() {} };
   return {
     minimize() {},
     toggleMaximize() {},
@@ -191,7 +223,9 @@ export function onChatChunk(callback) {
 
 export function onCreatorProgress(callback) {
   if (API && API.onCreatorProgress) return API.onCreatorProgress(callback);
-  return () => {};
+  if (!isAndroid) return () => {};
+  creatorListeners.add(callback);
+  return () => creatorListeners.delete(callback);
 }
 
 export async function completeChat(payload) {

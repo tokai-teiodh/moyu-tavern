@@ -29,10 +29,12 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
   const [step, setStep] = useState('form');
   const [name, setName] = useState('');
   const [hint, setHint] = useState('');
-  const [progress, setProgress] = useState({ stage: '', label: '' });
+  const [progress, setProgress] = useState({ stage: '', label: '', percent: 0 });
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [queue, setQueue] = useState([]);
+  const [currentTask, setCurrentTask] = useState(null);
   const requestRef = useRef(null);
   const aliveRef = useRef(true);
   const [form, setForm] = useState({ name: '', subtitle: '', source: '', tagsText: '', description: '', personality: '', scenario: '', firstMes: '', systemPrompt: '' });
@@ -40,10 +42,28 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
   useEffect(() => {
     aliveRef.current = true;
     const off = onCreatorProgress((data) => {
-      if (data && data.requestId === requestRef.current) setProgress({ stage: data.stage || 'search', label: data.label || '' });
+      if (data && data.requestId === requestRef.current) {
+        const floor = data.stage === 'done' ? 100 : data.stage === 'synthesize' ? 64 : 22;
+        setProgress((prev) => ({ stage: data.stage || 'search', label: data.label || prev.label, percent: Math.max(prev.percent || 0, floor) }));
+      }
     });
     return () => { aliveRef.current = false; off && off(); };
   }, []);
+
+  useEffect(() => {
+    if (step !== 'loading') return undefined;
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      const elapsed = Date.now() - started;
+      setProgress((prev) => {
+        const next = Math.min(92, Math.max(prev.percent || 0, 8 + 84 * (1 - Math.exp(-elapsed / 5200))));
+        const stage = next < 36 ? 'search' : next < 84 ? 'synthesize' : 'done';
+        const label = stage === 'search' ? '正在检索公开资料…' : stage === 'synthesize' ? '正在整理角色设定与开场…' : '正在做生成前自检…';
+        return { ...prev, percent: next, stage, label };
+      });
+    }, 120);
+    return () => window.clearInterval(timer);
+  }, [step]);
 
   useEffect(() => {
     if (!result) return;
@@ -63,22 +83,25 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
 
   const useExample = (ex) => { setName(ex.name); setHint(ex.hint); setError(''); };
 
-  const generate = async () => {
-    const cleanName = name.trim();
-    if (!cleanName || busy) return;
+  const startTask = async (task) => {
+    const cleanName = String((task && task.name) || '').trim();
+    if (!cleanName) return;
     setBusy(true);
+    setCurrentTask({ name: cleanName, hint: String((task && task.hint) || '').trim() });
+    setResult(null);
     setError('');
     setStep('loading');
-    setProgress({ stage: 'search', label: '正在检索公开资料…' });
+    setProgress({ stage: 'search', label: '正在检索公开资料…', percent: 8 });
     const requestId = uid('creator');
     requestRef.current = requestId;
     const started = Date.now();
     try {
-      const res = await generateCard({ name: cleanName, hint: hint.trim(), settings, requestId });
-      const wait = 1400 - (Date.now() - started);
+      const res = await generateCard({ name: cleanName, hint: String((task && task.hint) || '').trim(), settings, requestId });
+      const wait = 900 - (Date.now() - started);
       if (wait > 0) await sleep(wait);
       if (!aliveRef.current) return;
       if (res && res.ok) {
+        setProgress({ stage: 'done', label: '角色卡已生成', percent: 100 });
         setResult(res);
         setStep('result');
       } else {
@@ -92,6 +115,24 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
     } finally {
       if (aliveRef.current) setBusy(false);
     }
+  };
+
+  const addToQueue = () => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    setQueue((prev) => [...prev, { id: uid('qtask'), name: cleanName, hint: hint.trim() }]);
+    setName('');
+    setHint('');
+    setError('');
+  };
+
+  const generate = () => {
+    const cleanName = name.trim();
+    if (!cleanName) {
+      if (queue.length) { const [next, ...rest] = queue; setQueue(rest); startTask(next); }
+      return;
+    }
+    startTask({ name: cleanName, hint: hint.trim() });
   };
 
   const save = () => {
@@ -109,12 +150,33 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
       systemPrompt: form.systemPrompt,
       updatedAt: new Date().toISOString(),
     };
-    onSaved(edited, result.worldbook, result);
+    const hasNext = queue.length > 0;
+    onSaved(edited, result.worldbook, { ...result, keepOpen: hasNext });
+    if (hasNext) {
+      const [next, ...rest] = queue;
+      setQueue(rest);
+      setResult(null);
+      setForm({ name: '', subtitle: '', source: '', tagsText: '', description: '', personality: '', scenario: '', firstMes: '', systemPrompt: '' });
+      startTask(next);
+    }
   };
 
   const modeLabel = result && (result.mode === 'llm' ? '模型整理' : result.mode === 'seed' ? '参考设定' : '检索摘要');
   const apiReady = settings.mode === 'api' && settings.apiKey && settings.model;
   const activeStep = stepIndex(progress.stage);
+  const percent = Math.max(0, Math.min(100, Math.round(progress.percent || 0)));
+  const selfCheck = result ? (() => {
+    const c = form;
+    const checks = [
+      { label: '角色名称', ok: Boolean(c.name.trim()) },
+      { label: '角色简介', ok: c.description.trim().length >= 12 },
+      { label: '性格与行为', ok: c.personality.trim().length >= 4 },
+      { label: '开场白', ok: c.firstMes.trim().length >= 10 },
+      { label: '系统提示词', ok: c.systemPrompt.trim().length >= 10 },
+      { label: '资料或世界书', ok: Boolean((result.sources && result.sources.length) || (result.worldbook && result.worldbook.entries && result.worldbook.entries.length)) },
+    ];
+    return { checks, passed: checks.filter((x) => x.ok).length };
+  })() : null;
 
   return (
     <Modal onClose={busy ? undefined : onClose} size="modal-xl" className="creator-modal">
@@ -170,7 +232,10 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
           </div>
           <div className="modal-foot">
             <button className="btn btn-ghost" onClick={onClose}>取消</button>
-            <button className="btn btn-primary btn-lg" onClick={generate} disabled={!name.trim() || busy}><Wand2 size={16} /> 开始检索并生成</button>
+            <div className="editor-foot-right">
+              <button className="btn btn-outline" onClick={addToQueue} disabled={!name.trim()}>加入队列{queue.length ? '（' + queue.length + '）' : ''}</button>
+              <button className="btn btn-primary btn-lg" onClick={generate} disabled={!name.trim() && !queue.length}><Wand2 size={16} /> {name.trim() ? '开始检索并生成' : (queue.length ? '开始队列生成（' + queue.length + ' 张）' : '开始检索并生成')}</button>
+            </div>
           </div>
         </>
       ) : null}
@@ -182,6 +247,10 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
           </div>
           <h3>正在织一张角色卡</h3>
           <p className="creator-loading-label">{progress.label || '正在检索公开资料…'}</p>
+          <div className="creator-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+            <span className="creator-progress-fill" style={{ width: percent + '%' }} />
+          </div>
+          <div className="creator-progress-meta"><span>{percent}%</span><span>{currentTask ? '正在生成「' + currentTask.name + '」' : ''}{queue.length ? ' · 队列中还有 ' + queue.length + ' 张' : ''}</span></div>
           <div className="creator-loading-steps">
             {STEPS.map((s, i) => {
               const state = i < activeStep ? 'done' : i === activeStep ? 'active' : 'pending';
@@ -211,6 +280,15 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
                 <p>{result.note || '角色卡已生成。'}</p>
               </div>
             </div>
+
+            {selfCheck ? (
+              <div className="creator-selfcheck">
+                <div className="creator-selfcheck-head"><Check size={14} /> 生成自检 {selfCheck.passed} / {selfCheck.checks.length} 通过</div>
+                <div className="creator-selfcheck-list">
+                  {selfCheck.checks.map((c) => <span key={c.label} className={c.ok ? 'ok' : 'warn'}>{c.ok ? '✓' : '!'} {c.label}</span>)}
+                </div>
+              </div>
+            ) : null}
 
             <div className="creator-result-grid">
               <div className="creator-result-main">
@@ -281,8 +359,8 @@ export default function CreatorModal({ settings, onClose, onSaved, onToast }) {
           <div className="modal-foot">
             <button className="btn btn-ghost" onClick={() => { setStep('form'); setResult(null); }} disabled={busy}><ArrowLeft size={15} /> 返回修改名称</button>
             <div className="editor-foot-right">
-              <button className="btn btn-outline" onClick={generate} disabled={busy}><RefreshCw size={15} /> 重新生成</button>
-              <button className="btn btn-primary" onClick={save}><Save size={15} /> 保存到角色库</button>
+              <button className="btn btn-outline" onClick={() => currentTask && startTask(currentTask)} disabled={busy}><RefreshCw size={15} /> 重新生成</button>
+              <button className="btn btn-primary" onClick={save}><Save size={15} /> {queue.length ? '保存并生成下一张（' + queue.length + '）' : '保存到角色库'}</button>
             </div>
           </div>
         </>

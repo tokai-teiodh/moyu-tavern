@@ -1,5 +1,6 @@
 import { buildInitialState, DEFAULT_SETTINGS } from '../../shared/seed.mjs';
 import { normalizeCard, normalizeWorldbook } from './cardCodec.js';
+import { normalizeCardGroups, seedCardGroups, normalizeCardOrder } from './cardGroups.js';
 import { createInitialGameState, isStateCard } from './gameState.js';
 import { applyStatsToText, effectiveStatsFromGameState, normalizeInstanceStats } from './instanceStats.js';
 import { applyGroupStatsToText, buildGroupOpening } from './groupChat.js';
@@ -9,7 +10,12 @@ import { VIRGO_CAST_IDS } from '../../shared/virgoCast.mjs';
 
 export function normalizeState(raw) {
   const base = buildInitialState();
-  if (!raw || typeof raw !== 'object') return base;
+  if (!raw || typeof raw !== 'object') {
+    const cardGroups = seedCardGroups(base.cards);
+    const settings = { ...base.settings, cardGroupsSeeded: true };
+    const ui = { ...base.ui, cardOrder: normalizeCardOrder(null, cardGroups, base.cards) };
+    return { ...base, cardGroups, settings, ui };
+  }
   const now = new Date().toISOString();
 
   const cards = (Array.isArray(raw.cards) ? raw.cards : base.cards).map((c) => {
@@ -253,6 +259,9 @@ export function normalizeState(raw) {
   settings.virgoCast = true;
   settings.cardCategories = true;
   settings.virgoWorldbook = true;
+  // 卡组：旧数据按分类种子生成一次；之后 settings.cardGroupsSeeded 为 true，空数组也原样保留。
+  const cardGroups = raw.settings && raw.settings.cardGroupsSeeded === true ? normalizeCardGroups(raw.cardGroups, cards) : seedCardGroups(cards);
+  settings.cardGroupsSeeded = true;
   // 旧默认模型迁移到 DeepSeek V4.1 Flash；用户自己填写的其它模型保持不动。
   if (!raw.settings || raw.settings.model === 'deepseek-chat' || !raw.settings.model) settings.model = DEFAULT_SETTINGS.model;
   if (!settings.searchProvider) settings.searchProvider = 'deepseek';
@@ -280,11 +289,13 @@ export function normalizeState(raw) {
   if (['world', 'record'].includes(ui.inspectorTab)) ui.inspectorTab = 'story';
   if (['context', 'state'].includes(ui.inspectorTab)) ui.inspectorTab = 'status';
   if (!['character', 'story', 'status'].includes(ui.inspectorTab)) ui.inspectorTab = 'character';
+  ui.cardOrder = normalizeCardOrder(ui.cardOrder, cardGroups, cards);
 
   return {
     ...base,
     ...raw,
     cards,
+    cardGroups,
     worldbooks,
     instances,
     chats,

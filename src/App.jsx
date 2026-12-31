@@ -1126,6 +1126,12 @@ export default function App() {
   const handleUpdateChatMeta = useCallback((chatId, patch) => {
     setState((prev) => (prev ? { ...prev, chats: prev.chats.map((c) => (c.id === chatId ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c)) } : prev));
   }, []);
+  const handleUpdateLibrary = useCallback((cardGroups, cardOrder) => {
+    setState((prev) => (prev ? { ...prev, cardGroups, ui: { ...prev.ui, cardOrder } } : prev));
+  }, []);
+  const handleUpdateCardFlags = useCallback((cardId, patch) => {
+    setState((prev) => (prev ? { ...prev, cards: prev.cards.map((c) => (c.id === cardId ? { ...c, ...patch } : c)) } : prev));
+  }, []);
   const handleNewCard = useCallback(() => setModal({ type: 'card-editor', card: newBlankCard(), isNew: true }), []);
   const handleOpenCard = useCallback((cardId) => setModal({ type: 'card-editor', cardId, isNew: false }), []);
 
@@ -1277,7 +1283,7 @@ export default function App() {
     }
   }, [activeChat, activeCard, activeInstance, showToast]);
 
-  const handleCreatorSaved = useCallback((card, worldbook) => {
+  const handleCreatorSaved = useCallback((card, worldbook, keepOpen) => {
     const snap = stateRef.current;
     if (!snap) return;
     let newCard = { ...card };
@@ -1298,12 +1304,12 @@ export default function App() {
       worldbooks: book ? [...prev.worldbooks, book] : prev.worldbooks,
       ui: { ...prev.ui, view: 'cards' },
     }));
-    setModal(null);
+    if (!keepOpen) setModal(null);
     showToast('「' + newCard.name + '」已加入角色库，自动补了一个默认实例' + (book ? '，附带 ' + book.entries.length + ' 条世界书条目' : ''));
   }, [showToast]);
 
-  const handleCreatorSavedWrapper = useCallback((card, worldbook) => {
-    handleCreatorSaved(card, worldbook);
+  const handleCreatorSavedWrapper = useCallback((card, worldbook, extra) => {
+    handleCreatorSaved(card, worldbook, Boolean(extra && extra.keepOpen));
   }, [handleCreatorSaved]);
 
   const handleExportBackup = useCallback(async () => {
@@ -1579,14 +1585,19 @@ export default function App() {
             {view === 'cards' ? (
               <CharacterLibrary
                 cards={state.cards}
+                cardGroups={state.cardGroups || []}
+                cardOrder={(state.ui && state.ui.cardOrder) || []}
                 instances={state.instances}
                 chats={state.chats}
+                onUpdateLibrary={handleUpdateLibrary}
+                onUpdateCard={handleUpdateCardFlags}
                 onStartCreator={() => setModal({ type: 'creator' })}
                 onNewCard={handleNewCard}
                 onImport={handleImportCard}
                 onOpenCard={handleOpenCard}
                 onStartChat={handleStartChatFromCard}
                 onExport={handleExportCard}
+                onToast={showToast}
               />
             ) : null}
             {view === 'worlds' ? (

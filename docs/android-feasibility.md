@@ -435,3 +435,25 @@ $ du -sh dist; ls -laS dist/assets | head
 - `src/lib/markdown.js:67`：`trust: true`；`:77`：`html: false`。
 
 > 本次仅写入本文件 `moyu-tavern/docs/android-feasibility.md`；未修改任何源码/配置，未安装软件，未执行 git commit。
+
+---
+
+## 9. Android 移植现状（2026-12-31，android-port；最新构建 1.0.0-rc.1）
+
+当前产物：`release/Moyu-Portrait-1.0.0-rc.1.apk`、`release/Moyu-Landscape-1.0.0-rc.1.apk`（各 1,708,424 字节，内嵌含收藏置顶/组内搜索/FLIP 拖拽/创建进度条与队列的新 dist：`index-GFtuegms.js` + `index-ItQaL-6y.css`），两个 APK 均通过 `aapt2 dump badging` 与 `apksigner verify`。
+
+**已落地（android/ 内）**：WebView 虚拟 https 源（`AssetServlet`，`https://appassets.moyu.local/`，首页即时注入 `/__moyu/shim.js`，拒绝 `..`/`\\`/NUL）；`MoyuBridge`（`MoyuNative`，loadData/saveData/listPlugins/openExternal/getDataPath/async 网络/SAF/windowAction）；`NativeHttp`（`/chat/completions` SSE、thinking 参数、web_search 工具回环 ≤3 轮、`/v1/tools/search`、`/v1/tools/fetch`、`generateCard` 检索+模型整理+模板回退）；`KeyStoreHelper`（AndroidKeyStore AES-256/GCM，state 内只存 `__native_key__`）；SAF 导入导出（`ACTION_CREATE_DOCUMENT`/`ACTION_OPEN_DOCUMENT`，无存储权限）；返回键分层；`native-shim.js` 注入 `window.moyu.platform='android'`。
+
+**本次修的两个运行期缺口**：
+1. 前端 `bridge.js` 在安卓模式会改写 `window.__moyuEmit`（改为转发 `__creatorProgress`/流事件），旧 shim 直接赋值会被覆盖，导致所有异步桥调用（completeChat/exportFile/importFile/search/generateCard）的 Promise 永远不兑现。现 shim 用 `Object.defineProperty` 访问器保留自己的 dispatcher（先兑现 `__moyuResult`，再转发流事件给页面处理器）。
+2. 返回键：`onBackPressed` 依次探测 `window.__moyuHandleBack() === true` → `window.__moyuBackHandled === true`（消费后清零）→ 派发可取消的 `moyu-back` CustomEvent → WebView 后退 → 退出。前端尚未实现 `__moyuHandleBack` 时自动退化到后两级。
+
+**仍未实现 / 待联调（直白版）**：
+- 无真机/模拟器：虚拟源加载 ESM、SSE、SAF、键盘避让、返回键只在编译期验证，运行期全部未实测。
+- 前端尚未接 `window.__moyuHandleBack`（`bridge.js` 只置了 `window.__moyuBackHandled = false`）；页面级弹窗/抽屉的返回键层级要主代理在 `src/` 补钩子。
+- 建卡未移植 Bing 网页检索回退与内置 `CREATOR_SEEDS` 参考卡，只走 DeepSeek Search + 模型整理 + 摘要模板回退。
+- 聊天“停止生成”没有原生取消接口：前端停止监听后 native 线程仍会读到流结束（`NativeHttp.cancelAll()` 只在销毁时调用）。
+- 横竖屏共用包名 `com.moyu.tavern`（versionName 相同），只能覆盖安装，不能并装；要并装需另加 applicationId 后缀。
+- SAF 选择器打开期间 Activity 被系统回收时，`pendingSaf` 丢失，对应 Promise 不返回（无 device 验证，暂记为已知限制）。
+- 预览/系统分享（ACTION_SEND）、`network_security_config` 自定义域放行未做；外链仅放行 https。
+
